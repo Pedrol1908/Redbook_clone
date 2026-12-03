@@ -1,0 +1,49 @@
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "note": {
+      "noteId": "note_1",
+      "title": "周末在家做一杯手冲，水温 92 度是关键",
+      "desc": "豆子用的是浅烘的耶加雪菲，研磨度中细，粉水比 1:15。\n\n第一步先闷蒸 30 秒，注水 30g，等粉层塌陷再开始正式注水。\n第二段注水到 150g，第三段补到 225g，总时长控制在 2 分 10 秒左右。\n\n水温 92 度是我试下来最平衡的点：再高会苦，再低酸得发涩。",
+      "user": {
+        "userId": "u1",
+        "nickname": "豆子研究所",
+        "avatar": {
+          "url": "https://picsum.photos/seed/av1/120/120"
+        }
+      },
+      "imageList": [
+        {
+          "urlDefault": "https://picsum.photos/seed/xhs1/900/1200",
+          "width": 900,
+          "height": 1200
+        },
+        {
+          "urlDefault": "https://picsum.photos/seed/xhs1b/900/1200",
+          "width": 900,
+          "height": 1200
+        },
+        {
+          "urlDefault": "https://picsum.photos/seed/xhs1c/900/1200",
+          "width": 900,
+          "height": 1200
+        }
+      ],
+      "likedCount": 12800,
+      "collectedCount": 3421,
+      "commentCount": 128,
+      "tagList": [
+        {
+          "name": "手冲咖啡"
+        },
+        {
+          "name": "居家日常"
+        },
+        {
+          "name": "咖啡器具"
+        }
+      ]
+    }
+  }
+}

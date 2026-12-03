@@ -1,0 +1,66 @@
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "comments": [
+      {
+        "commentId": "c1",
+        "user": {
+          "userId": "u20",
+          "nickname": "路过的猫",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av20/120/120"
+          }
+        },
+        "content": "92 度确实稳，我一直用 93 会有点苦",
+        "likeCount": 42,
+        "subCommentCount": 2,
+        "createTime": "2 天前"
+      },
+      {
+        "commentId": "c2",
+        "user": {
+          "userId": "u21",
+          "nickname": "咖啡新手",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av21/120/120"
+          }
+        },
+        "content": "请问磨豆机是什么型号？",
+        "likeCount": 8,
+        "subCommentCount": 1,
+        "createTime": "3 天前"
+      },
+      {
+        "commentId": "c3",
+        "user": {
+          "userId": "u22",
+          "nickname": "早晨六点",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av22/120/120"
+          }
+        },
+        "content": "跟着做了，第一次没翻车，感谢",
+        "likeCount": 15,
+        "subCommentCount": 0,
+        "createTime": "4 天前"
+      },
+      {
+        "commentId": "c4",
+        "user": {
+          "userId": "u23",
+          "nickname": "豆子收藏家",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av23/120/120"
+          }
+        },
+        "content": "耶加雪菲浅烘确实适合这个参数",
+        "likeCount": 3,
+        "subCommentCount": 0,
+        "createTime": "5 天前"
+      }
+    ],
+    "cursor": "",
+    "hasMore": 0
+  }
+}

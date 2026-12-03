@@ -1,0 +1,224 @@
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "items": [
+      {
+        "noteId": "note_1",
+        "title": "周末在家做一杯手冲，水温 92 度是关键",
+        "type": "normal",
+        "user": {
+          "userId": "u1",
+          "nickname": "豆子研究所",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av1/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs1/600/800",
+          "width": 600,
+          "height": 800
+        },
+        "likedCount": 12800
+      },
+      {
+        "noteId": "note_2",
+        "title": "露营第一晚，帐篷外的星空值得",
+        "type": "video",
+        "user": {
+          "userId": "u2",
+          "nickname": "野外日记",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av2/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs2/600/900",
+          "width": 600,
+          "height": 900
+        },
+        "likedCount": 4321
+      },
+      {
+        "noteId": "note_3",
+        "title": "通勤妆 5 分钟搞定｜三件套就够了",
+        "type": "normal",
+        "user": {
+          "userId": "u3",
+          "nickname": "早八人",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av3/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs3/600/600",
+          "width": 600,
+          "height": 600
+        },
+        "likedCount": 98700
+      },
+      {
+        "noteId": "note_4",
+        "title": "这家咖啡馆的窗边位置我能坐一下午",
+        "type": "normal",
+        "user": {
+          "userId": "u4",
+          "nickname": "城市漫游",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av4/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs4/600/750",
+          "width": 600,
+          "height": 750
+        },
+        "likedCount": 2310
+      },
+      {
+        "noteId": "note_5",
+        "title": "秋天第一件外套，选了这件燕麦色",
+        "type": "normal",
+        "user": {
+          "userId": "u5",
+          "nickname": "穿搭手记",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av5/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs5/600/880",
+          "width": 600,
+          "height": 880
+        },
+        "likedCount": 56000
+      },
+      {
+        "noteId": "note_6",
+        "title": "15 分钟快手晚餐：番茄牛腩面",
+        "type": "video",
+        "user": {
+          "userId": "u6",
+          "nickname": "厨房实验室",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av6/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs6/600/640",
+          "width": 600,
+          "height": 640
+        },
+        "likedCount": 8800
+      },
+      {
+        "noteId": "note_7",
+        "title": "周末去了趟美术馆，光很好",
+        "type": "normal",
+        "user": {
+          "userId": "u7",
+          "nickname": "看展的人",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av7/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs7/600/820",
+          "width": 600,
+          "height": 820
+        },
+        "likedCount": 1200
+      },
+      {
+        "noteId": "note_8",
+        "title": "搬家后的第一件事：把书架填满",
+        "type": "normal",
+        "user": {
+          "userId": "u8",
+          "nickname": "整理癖",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av8/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs8/600/700",
+          "width": 600,
+          "height": 700
+        },
+        "likedCount": 3400
+      },
+      {
+        "noteId": "note_9",
+        "title": "跑了 5 公里，配速终于进 6 了",
+        "type": "normal",
+        "user": {
+          "userId": "u9",
+          "nickname": "慢跑者",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av9/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs9/600/560",
+          "width": 600,
+          "height": 560
+        },
+        "likedCount": 760
+      },
+      {
+        "noteId": "note_10",
+        "title": "这家店的巴斯克，焦得刚刚好",
+        "type": "normal",
+        "user": {
+          "userId": "u10",
+          "nickname": "甜品地图",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av10/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs10/600/860",
+          "width": 600,
+          "height": 860
+        },
+        "likedCount": 15200
+      },
+      {
+        "noteId": "note_11",
+        "title": "把阳台改成了小花园",
+        "type": "normal",
+        "user": {
+          "userId": "u11",
+          "nickname": "植物观察",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av11/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs11/600/920",
+          "width": 600,
+          "height": 920
+        },
+        "likedCount": 6700
+      },
+      {
+        "noteId": "note_12",
+        "title": "通勤包里到底装了什么",
+        "type": "normal",
+        "user": {
+          "userId": "u12",
+          "nickname": "极简生活",
+          "avatar": {
+            "url": "https://picsum.photos/seed/av12/120/120"
+          }
+        },
+        "cover": {
+          "url": "https://picsum.photos/seed/xhs12/600/680",
+          "width": 600,
+          "height": 680
+        },
+        "likedCount": 2100
+      }
+    ]
+  }
+}

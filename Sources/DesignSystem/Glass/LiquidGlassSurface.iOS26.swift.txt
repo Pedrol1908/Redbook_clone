@@ -1,0 +1,39 @@
+// iOS 26 Liquid Glass 升级片段（不参与当前编译）
+//
+// 为什么单独放：当前工程用 Material 等价实现，保证任何 SDK 都能编译。
+// 等你在 Xcode 26 上确认 API 名称与文档一致后，把本文件改名为
+// GlassBackground+26.swift 并加入 target，再把 GlassBackground.swift 里的
+// .ultraThinMaterial 分支替换成下面的实现即可。
+//
+// 对应文档：developer.apple.com/cn/documentation/technologyoverviews/adopting-liquid-glass
+
+import SwiftUI
+
+@available(iOS 26.0, *)
+struct LiquidGlassSurface: ViewModifier {
+    let role: GlassRole
+
+    private var shape: AnyShape {
+        switch role {
+        case .navigation: return AnyShape(Rectangle())
+        case .floatingBar: return AnyShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+        case .chip: return AnyShape(Capsule(style: .continuous))
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .glassEffect(.regular, in: shape)
+    }
+}
+
+@available(iOS 26.0, *)
+struct LiquidGlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        GlassEffectContainer(spacing: 12) {
+            content
+        }
+    }
+}
