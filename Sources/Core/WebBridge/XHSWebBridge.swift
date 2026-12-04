@@ -6,9 +6,12 @@ import WebKit
 /// 原理：WKWebView 加载 www.xiaohongshu.com 后，页面自己的 fetch 会被站点脚本加上 x-s / x-t 签名，
 /// 我们在页面上下文里发同源请求，再把 JSON 拿回原生。
 ///
-/// 稳定性约定：
-/// - 不改写页面原型（不 patch fetch / XMLHttpRequest），只做只读探针与同源请求；
-/// - WKWebView 由 WebViewHost 每次创建，桥只持弱引用，退出页面即释放，避免重复挂载。
+/// 实现要点：
+/// - 必须用 callAsyncJavaScript：脚本被当作 async 函数体，可以 await fetch。
+///   evaluateJavaScript 遇到 Promise 会直接报「执行 JavaScript 返回结果的类型不受支持」；
+/// - 脚本跑在 .page 内容世界，才能用站点自己装好的 fetch 签名；
+/// - 不改写页面原型，只做只读探针与同源请求；
+/// - WKWebView 由 WebViewHost 每次创建，桥只持弱引用，退出页面即释放。
 @Observable
 final class XHSWebBridge: NSObject {
     private weak var webView: WKWebView?
@@ -35,7 +38,7 @@ final class XHSWebBridge: NSObject {
         webView.load(URLRequest(url: url))
     }
 
-    // MARK: - 在页面上下文执行 JS
+    // MARK: - 在页面上下文执行 JS（脚本是 async 函数体）
 
     func run(_ js: String, timeout: TimeInterval = 20) async -> String {
         await withTaskGroup(of: String.self) { group in
@@ -60,11 +63,16 @@ final class XHSWebBridge: NSObject {
                     continuation.resume(returning: "{\"error\":\"no web view\"}")
                     return
                 }
-                webView.evaluateJavaScript(js) { result, error in
-                    if let error {
+                webView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page) { result in
+                    switch result {
+                    case .success(let value):
+                        if let text = value as? String {
+                            continuation.resume(returning: text)
+                        } else {
+                            continuation.resume(returning: "{\"error\":\"result is not a string\"}")
+                        }
+                    case .failure(let error):
                         continuation.resume(returning: "{\"error\":\"\(Self.escape(error.localizedDescription))\"}")
-                    } else {
-                        continuation.resume(returning: (result as? String) ?? "{\"error\":\"result is not a string\"}")
                     }
                 }
             }
@@ -75,36 +83,32 @@ final class XHSWebBridge: NSObject {
 
     func checkLogin() async {
         await perform("""
-        (() => {
-          const s = window.__INITIAL_STATE__ || {};
-          const u = (s.user && s.user.userInfo) || null;
-          return JSON.stringify({
-            url: location.href,
-            cookieHasSession: document.cookie.indexOf('web_session') >= 0,
-            cookieHasA1: document.cookie.indexOf('a1') >= 0,
-            loggedIn: !!(u && (u.userId || u.nickname)),
-            nickname: u ? (u.nickname || '') : '',
-            feedsInState: (s.feed && s.feed.feeds && s.feed.feeds.length) || 0
-          });
-        })()
+        const s = window.__INITIAL_STATE__ || {};
+        const u = (s.user && s.user.userInfo) || null;
+        return JSON.stringify({
+          url: location.href,
+          cookieHasSession: document.cookie.indexOf('web_session') >= 0,
+          cookieHasA1: document.cookie.indexOf('a1') >= 0,
+          loggedIn: !!(u && (u.userId || u.nickname)),
+          nickname: u ? (u.nickname || '') : '',
+          feedsInState: (s.feed && s.feed.feeds && s.feed.feeds.length) || 0
+        });
         """)
     }
 
     /// 只读：页面自己拉完数据后，状态里有没有笔记
     func readState() async {
         await perform("""
-        (() => {
-          const s = window.__INITIAL_STATE__ || {};
-          const feeds = (s.feed && s.feed.feeds) || [];
-          const first = feeds.length ? (feeds[0].noteCard || {}) : {};
-          return JSON.stringify({
-            feeds: feeds.length,
-            noteId: first.noteId || '',
-            xsecToken: first.xsecToken || '',
-            title: first.displayTitle || '',
-            keys: Object.keys(first).slice(0, 24)
-          });
-        })()
+        const s = window.__INITIAL_STATE__ || {};
+        const feeds = (s.feed && s.feed.feeds) || [];
+        const first = feeds.length ? (feeds[0].noteCard || {}) : {};
+        return JSON.stringify({
+          feeds: feeds.length,
+          noteId: first.noteId || '',
+          xsecToken: first.xsecToken || '',
+          title: first.displayTitle || '',
+          keys: Object.keys(first).slice(0, 24)
+        });
         """)
     }
 
@@ -130,8 +134,6 @@ final class XHSWebBridge: NSObject {
         let path = "/api/sns/web/v2/comment/page?note_id=\(noteId)&cursor=&top_comment_id=&image_formats=jpg,webp,avif"
         await perform(fetchJS(path: path, method: "GET", body: nil))
     }
-
-    // MARK: - 私有
 
     /// 等页面加载完成（站点的签名脚本装好之后才能发登录请求）
     func waitUntilLoaded(timeout: TimeInterval = 8) async {
@@ -182,6 +184,8 @@ final class XHSWebBridge: NSObject {
         return await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
     }
 
+    // MARK: - 私有
+
     @discardableResult
     private func perform(_ js: String) async -> String {
         isBusy = true
@@ -192,54 +196,50 @@ final class XHSWebBridge: NSObject {
         return result
     }
 
+    private func fetchJS(path: String, method: String, body: String?) -> String {
+        let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
+        return """
+        try {
+          const res = await fetch('\(path)', {
+            method: '\(method)',
+            headers: {
+              'Content-Type': 'application/json;charset=UTF-8',
+              'Accept': 'application/json, text/plain, */*'
+            },
+            body: \(bodyLiteral)
+          });
+          const text = await res.text();
+          return JSON.stringify({
+            status: res.status,
+            length: text.length,
+            hasNoteCard: text.indexOf('noteCard') >= 0,
+            head: text.slice(0, 1200)
+          });
+        } catch (e) {
+          return JSON.stringify({ error: String(e) });
+        }
+        """
+    }
+
     /// 返回原始响应文本（登录类接口要看 code/msg/data）
     private func rawFetchJS(path: String, method: String, body: String?) -> String {
         let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
         return """
-        (async () => {
-          try {
-            const res = await fetch('\(path)', {
-              method: '\(method)',
-              headers: {
-                'Content-Type': 'application/json;charset=UTF-8',
-                'Accept': 'application/json, text/plain, */*'
-              },
-              body: \(bodyLiteral),
-              credentials: 'include'
-            });
-            const text = await res.text();
-            return JSON.stringify({ status: res.status, text: text.slice(0, 4000) });
-          } catch (e) {
-            return JSON.stringify({ error: String(e) });
-          }
-        })()
-        """
-    }
-
-    private func fetchJS(path: String, method: String, body: String?) -> String {
-        let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
-        return """
-        (async () => {
-          try {
-            const res = await fetch('\(path)', {
-              method: '\(method)',
-              headers: {
-                'Content-Type': 'application/json;charset=UTF-8',
-                'Accept': 'application/json, text/plain, */*'
-              },
-              body: \(bodyLiteral)
-            });
-            const text = await res.text();
-            return JSON.stringify({
-              status: res.status,
-              length: text.length,
-              hasNoteCard: text.indexOf('noteCard') >= 0,
-              head: text.slice(0, 1200)
-            });
-          } catch (e) {
-            return JSON.stringify({ error: String(e) });
-          }
-        })()
+        try {
+          const res = await fetch('\(path)', {
+            method: '\(method)',
+            headers: {
+              'Content-Type': 'application/json;charset=UTF-8',
+              'Accept': 'application/json, text/plain, */*'
+            },
+            body: \(bodyLiteral),
+            credentials: 'include'
+          });
+          const text = await res.text();
+          return JSON.stringify({ status: res.status, text: text.slice(0, 4000) });
+        } catch (e) {
+          return JSON.stringify({ error: String(e) });
+        }
         """
     }
 
