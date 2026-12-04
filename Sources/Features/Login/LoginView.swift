@@ -316,6 +316,19 @@ struct LoginView: View {
                 .padding(.top, 8)
             }
 
+            Text("小红书登录接口需要站点签名，原生直连会被网关拒绝（HTTP 500 create invoker failed）。请在官方网页里完成手机号或微信登录。")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(.secondaryLabel))
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
+
+            Button("打开官方登录页") {
+                step = .web
+            }
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(brandRed)
+            .padding(.top, 14)
+
             Button {
                 Task {
                     if await model.login(bridge: bridge) {

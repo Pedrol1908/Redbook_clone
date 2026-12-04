@@ -53,6 +53,25 @@ struct WebSourceView: View {
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))
                     .disabled(bridge.isBusy)
+
+                    HStack(spacing: 6) {
+                        Button("首页状态") {
+                            Task {
+                                _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+                                await bridge.readFeedState()
+                            }
+                        }
+                        Button("搜索状态") {
+                            Task {
+                                _ = await bridge.loadPage("https://www.xiaohongshu.com/search_result?keyword=%E5%92%96%E5%95%A1")
+                                await bridge.readSearchState()
+                            }
+                        }
+                        Button("签名函数") { Task { await bridge.checkSigner() } }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.system(size: 12))
+                    .disabled(bridge.isBusy)
                 }
                 .padding(8)
 

@@ -209,6 +209,88 @@ final class XHSWebBridge: NSObject {
         "{\"error\":\"页面未就绪\",\"kernel\":\"\(Self.escape(kernelText))\"}"
     }
 
+    // MARK: - 读页面状态（不自己发请求：让官方页面自己带签名拉数据，我们只读它的状态）
+
+    /// 加载指定页面并等它就绪
+    func loadPage(_ urlString: String) async -> Bool {
+        load(urlString)
+        return await waitUntilReady(timeout: 30)
+    }
+
+    /// 首页 feed：在页面里轮询 feed.feeds，直到有数据或超时
+    func readFeedState(timeoutMs: Int = 15000) async -> String {
+        await perform("""
+        const deadline = Date.now() + \(timeoutMs);
+        let feeds = [];
+        while (Date.now() < deadline) {
+          const s = window.__INITIAL_STATE__ || {};
+          feeds = (s.feed && s.feed.feeds) || [];
+          if (feeds.length) { break; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        const first = feeds.length ? feeds[0] : null;
+        return JSON.stringify({
+          href: location.href,
+          count: feeds.length,
+          firstKeys: first ? Object.keys(first) : [],
+          head: first ? JSON.stringify(first).slice(0, 1500) : ''
+        });
+        """)
+    }
+
+    /// 搜索结果：轮询 search.feeds
+    func readSearchState(timeoutMs: Int = 15000) async -> String {
+        await perform("""
+        const deadline = Date.now() + \(timeoutMs);
+        let feeds = [];
+        while (Date.now() < deadline) {
+          const s = window.__INITIAL_STATE__ || {};
+          feeds = (s.search && s.search.feeds) || [];
+          if (feeds.length) { break; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        const first = feeds.length ? feeds[0] : null;
+        return JSON.stringify({
+          href: location.href,
+          count: feeds.length,
+          firstKeys: first ? Object.keys(first) : [],
+          head: first ? JSON.stringify(first).slice(0, 1500) : ''
+        });
+        """)
+    }
+
+    /// 笔记详情页：读 note 状态
+    func readNoteState(timeoutMs: Int = 15000) async -> String {
+        await perform("""
+        const deadline = Date.now() + \(timeoutMs);
+        let note = {};
+        while (Date.now() < deadline) {
+          const s = window.__INITIAL_STATE__ || {};
+          note = s.note || {};
+          const map = note.noteDetailMap || {};
+          if (Object.keys(map).length) { break; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        return JSON.stringify({
+          href: location.href,
+          noteKeys: Object.keys(note),
+          head: JSON.stringify(note).slice(0, 2000)
+        });
+        """)
+    }
+
+    /// 页面上有没有可用的签名函数（决定原生直连接口是否可行）
+    func checkSigner() async {
+        await perform("""
+        const keys = Object.keys(window).filter(function (k) { return /webms|sign|xhs|encrypt/i.test(k); });
+        return JSON.stringify({
+          href: location.href,
+          webmsxyw: typeof window._webmsxyw,
+          suspiciousGlobals: keys.slice(0, 20)
+        });
+        """)
+    }
+
     // MARK: - 私有
 
     @discardableResult
