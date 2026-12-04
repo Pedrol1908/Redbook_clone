@@ -130,7 +130,7 @@ final class XHSWebBridge: NSObject {
 
     /// 登录态：cookie + 站点用户状态
     func checkLoginRaw() async -> String {
-        await waitUntilReady()
+        _ = await waitUntilReady()
         return await perform("""
         const s = window.__INITIAL_STATE__ || {};
         const u = (s.user && s.user.userInfo) || null;
@@ -186,6 +186,20 @@ final class XHSWebBridge: NSObject {
         }
         return JSON.stringify(feeds);
         """
+    }
+
+    func readState() async {
+        await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const feeds = (s.feed && s.feed.feeds) || [];
+        const first = feeds.length ? feeds[0] : null;
+        return JSON.stringify({
+          href: location.href,
+          feeds: feeds.length,
+          firstKeys: first ? Object.keys(first) : [],
+          head: first ? JSON.stringify(first).slice(0, 1200) : ''
+        });
+        """)
     }
 
     // MARK: - 调试探针
