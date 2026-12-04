@@ -37,7 +37,23 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 在页面上下文执行 JS
 
-    func run(_ js: String) async -> String {
+    func run(_ js: String, timeout: TimeInterval = 20) async -> String {
+        await withTaskGroup(of: String.self) { group in
+            group.addTask { [weak self] in
+                guard let self else { return "{\"error\":\"bridge released\"}" }
+                return await self.evaluate(js)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return "{\"error\":\"timeout after \(Int(timeout))s\"}"
+            }
+            let first = await group.next() ?? "{\"error\":\"no result\"}"
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private func evaluate(_ js: String) async -> String {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { [weak self] in
                 guard let webView = self?.webView else {
