@@ -40,7 +40,7 @@ struct ProfileView: View {
             }
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)
-            .contentMargins(.bottom, Theme.Dock.bottomInset, for: .scrollContent)
+            .contentMargins(.bottom, Theme.Dock.contentInset, for: .scrollContent)
         }
     }
 }

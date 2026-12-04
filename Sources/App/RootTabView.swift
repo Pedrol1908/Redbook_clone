@@ -46,7 +46,8 @@ struct RootTabView: View {
             FloatingDock(selection: $selection, items: dockItems)
                 .frame(maxWidth: 520)
                 .padding(.horizontal, Theme.Spacing.l)
-                .padding(.bottom, Theme.Spacing.s)
+                .padding(.bottom, Theme.Dock.bottomOffset)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .ignoresSafeArea(.keyboard, edges: .bottom)
         }
     }

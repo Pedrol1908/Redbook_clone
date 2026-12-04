@@ -13,7 +13,7 @@ struct FeedView: View {
                     content
                 }
                 .padding(.horizontal, Theme.Spacing.m)
-                .padding(.bottom, 96)
+                .padding(.bottom, Theme.Dock.contentInset)
             }
             .background(Theme.Color.background)
             .navigationTitle("发现")

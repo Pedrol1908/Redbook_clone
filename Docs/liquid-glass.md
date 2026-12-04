@@ -63,7 +63,8 @@ if #available(iOS 26.0, *) {
 - `RootTabView` 对每个 Tab 调 `.toolbar(.hidden, for: .tabBar)` 隐藏系统条；
 - 用 `FloatingDock`（`Sources/DesignSystem/Glass/FloatingDock.swift`）在 TabView 底部 `overlay` 悬浮胶囊，玻璃层走 `glassSurface(.dock)`；
 - 内容不给 Dock 让出安全区，而是让它从 Dock 背后穿过——玻璃下面有内容滚动才成立；
-- 滚动内容与浮层按 `Theme.Dock.bottomInset`（84pt）留白：Feed/Search 底部 padding 96，详情页操作条再抬 84，`ProfileView` 用 `contentMargins(.bottom, for: .scrollContent)`；
+- Dock 位置按**屏幕底边**量（`Theme.Dock.bottomOffset` = 24pt），用 `.ignoresSafeArea(.container, edges: .bottom)` 贴下去，不受系统 TabBar 隐藏后残留偏移影响；
+- 滚动内容按 `Theme.Dock.contentInset`（96pt）留白，详情页操作条按 `Theme.Dock.overlayBottom`（100pt）抬到 Dock 顶边之上 12pt，`ProfileView` 用 `contentMargins(.bottom, for: .scrollContent)`；
 - 选中态用实底胶囊 + `matchedGeometryEffect` 滑动，不叠第二层玻璃。
 
 `.dock` 与 `.floatingBar` 的差别：胶囊形、渐变高光描边（0.65 → 0.10 → 0.35）、投影更深（radius 20 / y 10）。

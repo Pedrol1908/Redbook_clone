@@ -45,7 +45,7 @@ struct NoteDetailView: View {
 
                 commentsPreview
             }
-            .padding(.bottom, Theme.Dock.bottomInset + 64)
+            .padding(.bottom, Theme.Dock.detailContentInset)
         }
         .background(Theme.Color.background)
         .navigationTitle("笔记")
@@ -54,7 +54,8 @@ struct NoteDetailView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .overlay(alignment: .bottom) {
             GlassGroup { actionBar }
-                .padding(.bottom, Theme.Dock.bottomInset)
+                .padding(.bottom, Theme.Dock.overlayBottom)
+                .ignoresSafeArea(.container, edges: .bottom)
         }
         .sheet(isPresented: $showComments) {
             CommentsView(noteId: note.id)
