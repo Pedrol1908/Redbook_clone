@@ -75,7 +75,9 @@ extension Note {
         self.authorAvatarURL = user.first("avatar", "image", "avatarUrl")?.urlValue
         self.coverURL = cover?.first("url", "urlDefault", "urlPre")?.urlValue ?? cover?.urlValue
         self.aspectRatio = ratio
-        self.likeCount = card.first("likedCount", "likeCount", "likes")?.intValue ?? 0
+        let interact = card.first("interactInfo")
+        self.likeCount = interact?.first("likedCount", "likeCount", "likes")?.intValue
+            ?? card.first("likedCount", "likeCount", "likes")?.intValue ?? 0
         self.isVideo = card.first("type")?.stringValue == "video"
     }
 }
@@ -99,9 +101,13 @@ extension NoteDetail {
         )
         self.images = images
         self.videoURL = note.first("video", "videoUrl")?.first("url", "masterUrl")?.urlValue
-        self.likeCount = note.first("likedCount", "likeCount")?.intValue ?? 0
-        self.collectCount = note.first("collectedCount", "collectCount")?.intValue ?? 0
-        self.commentCount = note.first("commentCount")?.intValue ?? 0
+        let interact = note.first("interactInfo")
+        self.likeCount = interact?.first("likedCount", "likeCount")?.intValue
+            ?? note.first("likedCount", "likeCount")?.intValue ?? 0
+        self.collectCount = interact?.first("collectedCount", "collectCount")?.intValue
+            ?? note.first("collectedCount", "collectCount")?.intValue ?? 0
+        self.commentCount = interact?.first("commentCount")?.intValue
+            ?? note.first("commentCount")?.intValue ?? 0
         self.tags = note.first("tagList", "tags")?.arrayValue?.compactMap { $0.first("name")?.stringValue ?? $0.stringValue } ?? []
     }
 }
@@ -118,7 +124,9 @@ extension Comment {
             avatarURL: user.first("avatar", "avatarUrl")?.urlValue
         )
         self.text = json.first("content", "text")?.stringValue ?? ""
-        self.likeCount = json.first("likeCount", "likedCount")?.intValue ?? 0
+        let interact = json.first("interactInfo")
+        self.likeCount = interact?.first("likedCount", "likeCount")?.intValue
+            ?? json.first("likedCount", "likeCount")?.intValue ?? 0
         self.subCommentCount = json.first("subCommentCount", "replyCount")?.intValue ?? 0
         self.createdAt = json.first("createTime", "time")?.stringValue ?? ""
     }

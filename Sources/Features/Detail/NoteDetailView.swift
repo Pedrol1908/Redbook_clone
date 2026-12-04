@@ -35,6 +35,8 @@ struct NoteDetailView: View {
                             }
                         }
                     }
+
+                    statsRow(detail)
                 }
 
                 if let errorText = model.errorText {
@@ -50,6 +52,8 @@ struct NoteDetailView: View {
         .background(Theme.Color.background)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
+        // 进入帖子后收起底部 Dock，只有首页层级才显示
+        .toolbar(.hidden, for: .tabBar)
         .overlay(alignment: .bottom) {
             GlassGroup { actionBar }
                 .padding(.bottom, Theme.Spacing.s)
@@ -64,6 +68,29 @@ struct NoteDetailView: View {
             )
             await model.load(note: note, repository: environment.repository)
         }
+    }
+
+    /// 点赞 / 收藏 / 评论 三个统计标签
+    private func statsRow(_ detail: NoteDetail) -> some View {
+        HStack(spacing: Theme.Spacing.s) {
+            statTag(icon: "heart", label: "点赞", count: detail.likeCount)
+            statTag(icon: "star", label: "收藏", count: detail.collectCount)
+            statTag(icon: "bubble.left", label: "评论", count: detail.commentCount)
+        }
+        .padding(.horizontal, Theme.Spacing.m)
+    }
+
+    private func statTag(icon: String, label: String, count: Int) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+            Text("\(label) \(NoteCard.likeText(count))")
+                .font(Theme.Typography.meta)
+        }
+        .foregroundStyle(Theme.Color.secondaryText)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Theme.Color.surface, in: Capsule(style: .continuous))
     }
 
     private var header: some View {

@@ -2,7 +2,11 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = SearchViewModel()
+
+    /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
+    private var columns: Int { sizeClass == .regular ? 3 : 2 }
 
     var body: some View {
         NavigationStack {
@@ -22,7 +26,7 @@ struct SearchView: View {
                     }
 
                     if !model.notes.isEmpty {
-                        WaterfallLayout(columns: 2, spacing: Theme.Spacing.s) {
+                        WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
                             ForEach(model.notes) { note in
                                 NavigationLink(value: note) {
                                     NoteCard(note: note)
