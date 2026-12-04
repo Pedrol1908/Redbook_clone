@@ -368,8 +368,19 @@ final class XHSWebBridge: NSObject {
             let authorId = '';
             try {
               const authorHref = authorLink ? (authorLink.getAttribute('href') || '') : '';
-              const matched = /\/user\/profile\/([0-9a-zA-Z]+)/.exec(authorHref);
-              if (matched) { authorId = matched[1]; }
+              const marker = '/user/profile/';
+              const at = authorHref.indexOf(marker);
+              if (at >= 0) {
+                const rest = authorHref.slice(at + marker.length);
+                let id = '';
+                for (const ch of rest) {
+                  const isDigit = ch >= '0' && ch <= '9';
+                  const isLower = ch >= 'a' && ch <= 'z';
+                  const isUpper = ch >= 'A' && ch <= 'Z';
+                  if (isDigit || isLower || isUpper) { id += ch; } else { break; }
+                }
+                authorId = id;
+              }
             } catch (e) {}
             const likeEl = sec.querySelector('.like-wrapper .count, .like-container .count, .footer .count, .interact .count, .like .count');
             const likedCount = parseCount(likeEl ? likeEl.innerText : '');
