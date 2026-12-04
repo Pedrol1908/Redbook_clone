@@ -30,6 +30,8 @@
 	</array>
 	<key>RelayBaseURL</key>
 	<string>https://your-relay.example.workers.dev</string>
+	<key>RelayAppKey</key>
+	<string>REPLACE_WITH_APP_KEY</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

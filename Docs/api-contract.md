@@ -37,8 +37,21 @@ App ──x-app-key──▶ 你的 Worker ──token──▶ JustOneAPI
 ```
 
 - 客户端只认自己的域名（`Info.plist` 的 `RelayBaseURL`）
+- 客户端把 `Info.plist` 的 `RelayAppKey` 作为 `x-app-key` 头发出（`XHSClient` + `HTTPTransport` 已接好）
 - Worker 侧做路径白名单、方法白名单、`x-app-key` 校验、按 IP 限流
 - Token 走 `wrangler secret put`，不进仓库、不进客户端
+
+## 部署中转服务
+
+```bash
+cd Tools
+wrangler login
+wrangler secret put JUSTONEAPI_TOKEN   # JustOneAPI 付费 Token
+wrangler secret put APP_KEY            # 自定义，填进 Info.plist 的 RelayAppKey
+wrangler deploy                        # 配置文件 wrangler.toml 已入库
+```
+
+部署完把 `Resources/Info.plist` 的 `RelayBaseURL` 改成 Worker 域名、`RelayAppKey` 改成同一个 `APP_KEY`，再出一次包，在「我 → 数据源」里关掉样例数据。
 
 ## 失败处理
 

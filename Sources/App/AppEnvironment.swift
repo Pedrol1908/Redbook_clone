@@ -49,6 +49,8 @@ final class AppSettings {
         let raw = Bundle.main.object(forInfoDictionaryKey: "RelayBaseURL") as? String
         return URL(string: raw ?? "https://your-relay.example.workers.dev") ?? URL(string: "https://example.com")!
     }()
-    /// 关闭玻璃后全站退回纯 Material，用于低端机与辅助功能。
+    /// 中转服务要求的 x-app-key（不是 JustOneAPI Token，Token 只在中转服务里）。
+    var relayAppKey: String = Bundle.main.object(forInfoDictionaryKey: "RelayAppKey") as? String ?? ""
+    /// 关闭玻璃后全站退回不透明，用于低端机与辅助功能。
     var prefersReducedGlass: Bool = false
 }

@@ -42,7 +42,9 @@ struct XHSClient: XHSAPI {
 
     private func get(_ endpoint: Endpoint) async throws -> Data {
         guard let url = endpoint.url(base: tokenProvider.baseURL) else { throw APIError.badURL }
-        return try await transport.get(url)
+        var headers: [String: String] = [:]
+        if let appKey = tokenProvider.appKey { headers["x-app-key"] = appKey }
+        return try await transport.get(url, headers: headers)
     }
 
     private func decode(_ data: Data) throws -> JSONValue {

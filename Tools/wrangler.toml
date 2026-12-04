@@ -1,0 +1,10 @@
+name = "xhsclone-relay"
+main = "relay-worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+UPSTREAM = "https://api.justoneapi.com"
+
+# 密钥不要写进文件，用命令注入：
+#   wrangler secret put JUSTONEAPI_TOKEN   # JustOneAPI 的付费 Token
+#   wrangler secret put APP_KEY            # 客户端请求头 x-app-key 的值，填进 Info.plist 的 RelayAppKey
