@@ -56,26 +56,15 @@ final class XHSWebBridge: NSObject {
         }
     }
 
+    @MainActor
     private func evaluate(_ js: String) async -> String {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { [weak self] in
-                guard let webView = self?.webView else {
-                    continuation.resume(returning: "{\"error\":\"no web view\"}")
-                    return
-                }
-                webView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page) { result in
-                    switch result {
-                    case .success(let value):
-                        if let text = value as? String {
-                            continuation.resume(returning: text)
-                        } else {
-                            continuation.resume(returning: "{\"error\":\"result is not a string\"}")
-                        }
-                    case .failure(let error):
-                        continuation.resume(returning: "{\"error\":\"\(Self.escape(error.localizedDescription))\"}")
-                    }
-                }
-            }
+        guard let webView else { return "{\"error\":\"no web view\"}" }
+        do {
+            let value = try await webView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
+            if let text = value as? String { return text }
+            return "{\"error\":\"result is not a string\"}"
+        } catch {
+            return "{\"error\":\"\(Self.escape(error.localizedDescription))\"}"
         }
     }
 
