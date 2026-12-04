@@ -59,7 +59,10 @@ struct LoginView: View {
         }
         .onChange(of: step) { _, newValue in
             if newValue == .web {
-                bridge.load("https://www.xiaohongshu.com/login")
+                Task {
+                    _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+                    await bridge.openLoginEntry()
+                }
             }
         }
         .onDisappear {
@@ -514,13 +517,19 @@ struct LoginView: View {
             Text("网页登录")
                 .font(.system(size: 17, weight: .medium))
             Spacer()
-            Button("完成") {
-                Task {
-                    await refreshAccount()
-                    step = .account
+            HStack(spacing: 12) {
+                Button("重载") {
+                    bridge.load("https://www.xiaohongshu.com/explore")
                 }
+                .font(.system(size: 15))
+                Button("完成") {
+                    Task {
+                        await refreshAccount()
+                        step = .account
+                    }
+                }
+                .font(.system(size: 15))
             }
-            .font(.system(size: 15))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

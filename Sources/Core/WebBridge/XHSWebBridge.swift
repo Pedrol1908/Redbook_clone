@@ -291,6 +291,26 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
+    /// 在页面里找到「登录」入口并点开登录弹窗（官方登录页路径已 404，改走首页入口）
+    func openLoginEntry() async {
+        await perform("""
+        const nodes = Array.from(document.querySelectorAll('button, a, span, div'));
+        const exact = nodes.find(function (el) {
+          const t = (el.innerText || '').trim();
+          return t === '登录' || t === '登录/注册';
+        });
+        const loose = exact || nodes.find(function (el) {
+          const t = (el.innerText || '').trim();
+          return t.length > 0 && t.length <= 6 && t.indexOf('登录') === 0;
+        });
+        if (loose) {
+          loose.click();
+          return JSON.stringify({ clicked: true, tag: loose.tagName, text: (loose.innerText || '').slice(0, 20), href: location.href });
+        }
+        return JSON.stringify({ clicked: false, href: location.href });
+        """)
+    }
+
     // MARK: - 私有
 
     @discardableResult
