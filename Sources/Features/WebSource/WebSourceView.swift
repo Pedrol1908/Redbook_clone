@@ -108,6 +108,7 @@ struct WebViewHost: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = XHSWebBridge.desktopUserAgent
         bridge.attach(webView)
         return webView
     }

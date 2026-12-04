@@ -23,6 +23,9 @@ final class XHSWebBridge: NSObject {
     var lastResult: String = ""
     var kernelText: String = "加载中…"
 
+    /// 桌面 UA：手机 UA 下小红书网页版不给登录（只提示下载 App），桌面 UA 才有扫码/短信/微信登录弹窗
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
     func attach(_ webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = self
