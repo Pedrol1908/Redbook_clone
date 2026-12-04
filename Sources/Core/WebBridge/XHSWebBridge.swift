@@ -139,6 +139,7 @@ final class XHSWebBridge: NSObject {
 
     /// 验证码登录：POST /api/sns/web/v2/login/code
     func loginWithCode(phone: String, code: String, zone: String) async -> String {
+        await waitUntilLoaded()
         let body = "{\"phone\":\"\(phone)\",\"code\":\"\(code)\",\"zone\":\"\(zone)\",\"type\":\"login\"}"
         return await perform(rawFetchJS(path: "/api/sns/web/v2/login/code", method: "POST", body: body))
     }
