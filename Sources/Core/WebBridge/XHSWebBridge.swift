@@ -4,29 +4,33 @@ import WebKit
 
 /// 借官方网页的登录态与签名取数据。
 /// 原理：WKWebView 加载 www.xiaohongshu.com 后，页面自己的 fetch 会被站点脚本加上 x-s / x-t 签名，
-/// 我们在页面上下文里发同源请求（或读页面自己发过的响应），再把 JSON 拿回原生。
+/// 我们在页面上下文里发同源请求，再把 JSON 拿回原生。
+///
+/// 稳定性约定：
+/// - 不改写页面原型（不 patch fetch / XMLHttpRequest），只做只读探针与同源请求；
+/// - WKWebView 由 WebViewHost 每次创建，桥只持弱引用，退出页面即释放，避免重复挂载。
 @Observable
 final class XHSWebBridge: NSObject {
-    let webView: WKWebView
+    private weak var webView: WKWebView?
     private(set) var isLoaded = false
     private(set) var isBusy = false
     var lastResult: String = ""
 
-    override init() {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        let controller = WKUserContentController()
-        controller.addUserScript(
-            WKUserScript(source: Self.hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        )
-        config.userContentController = controller
-        webView = WKWebView(frame: .zero, configuration: config)
-        super.init()
+    func attach(_ webView: WKWebView) {
+        self.webView = webView
         webView.navigationDelegate = self
+        isLoaded = false
+        load()
+    }
+
+    func detach() {
+        webView?.navigationDelegate = nil
+        webView = nil
+        isLoaded = false
     }
 
     func load(_ urlString: String = "https://www.xiaohongshu.com/explore") {
-        guard let url = URL(string: urlString) else { return }
+        guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
         webView.load(URLRequest(url: url))
     }
@@ -36,11 +40,11 @@ final class XHSWebBridge: NSObject {
     func run(_ js: String) async -> String {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: "{\"error\":\"bridge released\"}")
+                guard let webView = self?.webView else {
+                    continuation.resume(returning: "{\"error\":\"no web view\"}")
                     return
                 }
-                self.webView.evaluateJavaScript(js) { result, error in
+                webView.evaluateJavaScript(js) { result, error in
                     if let error {
                         continuation.resume(returning: "{\"error\":\"\(Self.escape(error.localizedDescription))\"}")
                     } else {
@@ -59,12 +63,30 @@ final class XHSWebBridge: NSObject {
           const s = window.__INITIAL_STATE__ || {};
           const u = (s.user && s.user.userInfo) || null;
           return JSON.stringify({
+            url: location.href,
             cookieHasSession: document.cookie.indexOf('web_session') >= 0,
             cookieHasA1: document.cookie.indexOf('a1') >= 0,
             loggedIn: !!(u && (u.userId || u.nickname)),
             nickname: u ? (u.nickname || '') : '',
-            feedsInState: (s.feed && s.feed.feeds && s.feed.feeds.length) || 0,
-            captured: (window.__xhsCaptured || []).length
+            feedsInState: (s.feed && s.feed.feeds && s.feed.feeds.length) || 0
+          });
+        })()
+        """)
+    }
+
+    /// 只读：页面自己拉完数据后，状态里有没有笔记
+    func readState() async {
+        await perform("""
+        (() => {
+          const s = window.__INITIAL_STATE__ || {};
+          const feeds = (s.feed && s.feed.feeds) || [];
+          const first = feeds.length ? (feeds[0].noteCard || {}) : {};
+          return JSON.stringify({
+            feeds: feeds.length,
+            noteId: first.noteId || '',
+            xsecToken: first.xsecToken || '',
+            title: first.displayTitle || '',
+            keys: Object.keys(first).slice(0, 24)
           });
         })()
         """)
@@ -91,22 +113,6 @@ final class XHSWebBridge: NSObject {
     func testComments(noteId: String) async {
         let path = "/api/sns/web/v2/comment/page?note_id=\(noteId)&cursor=&top_comment_id=&image_formats=jpg,webp,avif"
         await perform(fetchJS(path: path, method: "GET", body: nil))
-    }
-
-    func dumpCaptured() async {
-        await perform("""
-        (() => {
-          const list = window.__xhsCaptured || [];
-          return JSON.stringify(list.map(function (c) {
-            return {
-              url: c.url,
-              length: (c.body || '').length,
-              hasNoteCard: (c.body || '').indexOf('noteCard') >= 0,
-              head: (c.body || '').slice(0, 300)
-            };
-          }));
-        })()
-        """)
     }
 
     // MARK: - 私有
@@ -137,8 +143,7 @@ final class XHSWebBridge: NSObject {
               status: res.status,
               length: text.length,
               hasNoteCard: text.indexOf('noteCard') >= 0,
-              hasItems: text.indexOf('"items"') >= 0,
-              head: text.slice(0, 1500)
+              head: text.slice(0, 1200)
             });
           } catch (e) {
             return JSON.stringify({ error: String(e) });
@@ -157,47 +162,6 @@ final class XHSWebBridge: NSObject {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
     }
-
-    /// 页面加载一开始就挂上：把站点自己发的 /api/sns/web/* 响应存下来，
-    /// 这样即使我们主动 fetch 拿不到签名，也能读到页面自己请求成功的数据。
-    private static let hookJS = """
-    (function () {
-      if (window.__xhsHooked) { return; }
-      window.__xhsHooked = true;
-      window.__xhsCaptured = window.__xhsCaptured || [];
-      function keep(url, text) {
-        try {
-          if (!/\\/api\\/sns\\/web\\//.test(url || '')) { return; }
-          if (window.__xhsCaptured.length > 20) { window.__xhsCaptured.shift(); }
-          window.__xhsCaptured.push({ url: String(url), body: String(text || '').slice(0, 300000) });
-        } catch (e) {}
-      }
-      var origFetch = window.fetch;
-      if (origFetch) {
-        window.fetch = function () {
-          var args = arguments;
-          var url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
-          return origFetch.apply(this, args).then(function (res) {
-            try { res.clone().text().then(function (t) { keep(url, t); }); } catch (e) {}
-            return res;
-          });
-        };
-      }
-      var origOpen = XMLHttpRequest.prototype.open;
-      var origSend = XMLHttpRequest.prototype.send;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        this.__xhsUrl = url;
-        return origOpen.apply(this, arguments);
-      };
-      XMLHttpRequest.prototype.send = function () {
-        var self = this;
-        this.addEventListener('load', function () {
-          try { keep(self.__xhsUrl || '', self.responseText || ''); } catch (e) {}
-        });
-        return origSend.apply(this, arguments);
-      };
-    })();
-    """
 }
 
 extension XHSWebBridge: WKNavigationDelegate {
@@ -206,6 +170,10 @@ extension XHSWebBridge: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        lastResult = "load failed: \(error.localizedDescription)"
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         lastResult = "load failed: \(error.localizedDescription)"
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// 小红书网页数据源（M6 验证版）：
+/// 小红书网页数据源（验证版）：
 /// 上面的 WKWebView 用来登录小红书账号，下面的按钮验证能不能借页面的签名取到数据。
 struct WebSourceView: View {
     @Environment(AppEnvironment.self) private var environment
@@ -12,10 +12,16 @@ struct WebSourceView: View {
 
     private var bridge: XHSWebBridge { environment.webBridge }
 
+    private var shownResult: String {
+        let text = bridge.lastResult
+        if text.isEmpty { return "先在上面登录小红书账号，再点按钮测试。" }
+        return String(text.prefix(2000))
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                WebViewHost(webView: bridge.webView)
+                WebViewHost(bridge: bridge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Divider()
@@ -32,17 +38,17 @@ struct WebSourceView: View {
 
                     HStack(spacing: 6) {
                         Button("登录态") { Task { await bridge.checkLogin() } }
+                        Button("页面状态") { Task { await bridge.readState() } }
                         Button("首页") { Task { await bridge.testHomeFeed() } }
-                        Button("搜索") { Task { await bridge.testSearch() } }
                     }
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))
                     .disabled(bridge.isBusy)
 
                     HStack(spacing: 6) {
+                        Button("搜索") { Task { await bridge.testSearch() } }
                         Button("详情") { Task { await bridge.testDetail(noteId: noteId, xsecToken: xsecToken) } }
                         Button("评论") { Task { await bridge.testComments(noteId: noteId) } }
-                        Button("已捕获") { Task { await bridge.dumpCaptured() } }
                     }
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))
@@ -51,7 +57,7 @@ struct WebSourceView: View {
                 .padding(8)
 
                 ScrollView {
-                    Text(bridge.lastResult.isEmpty ? "先在上面登录小红书账号，再点按钮测试。" : bridge.lastResult)
+                    Text(shownResult)
                         .font(.system(size: 11, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -69,17 +75,23 @@ struct WebSourceView: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .task {
-                if !bridge.isLoaded { bridge.load() }
+            .onDisappear {
+                bridge.detach()
             }
         }
     }
 }
 
 struct WebViewHost: UIViewRepresentable {
-    let webView: WKWebView
+    let bridge: XHSWebBridge
 
-    func makeUIView(context: Context) -> WKWebView { webView }
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        bridge.attach(webView)
+        return webView
+    }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
