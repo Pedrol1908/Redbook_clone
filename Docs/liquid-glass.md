@@ -63,8 +63,8 @@ if #available(iOS 26.0, *) {
 - `RootTabView` 对每个 Tab 调 `.toolbar(.hidden, for: .tabBar)` 隐藏系统条；
 - 用 `FloatingDock`（`Sources/DesignSystem/Glass/FloatingDock.swift`）在 TabView 底部 `overlay` 悬浮胶囊，玻璃层走 `glassSurface(.dock)`；
 - 内容不给 Dock 让出安全区，而是让它从 Dock 背后穿过——玻璃下面有内容滚动才成立；
-- Dock 底边贴齐安全区底边（`Theme.Dock.bottomOffset` = 0），与 iOS 26 系统 TabBar 位置一致（参考 MeloX 截图：胶囊底边距屏幕底约 34pt，Home 指示条在其下方）；
-- 滚动内容按 `Theme.Dock.contentInset`（96pt）留白，详情页操作条按 `Theme.Dock.overlayBottom`（76pt）抬到 Dock 顶边之上 12pt，`ProfileView` 用 `contentMargins(.bottom, for: .scrollContent)`；
+- Dock 以安全区底边为基准再向下偏移 `Theme.Dock.bottomOffset`（10pt，用 `.offset(y:)` 实现），胶囊底边距屏幕底约 24pt、离小横条约 6pt，对齐 MeloX（iOS 26 系统 TabBar）截图里的间距；
+- 滚动内容按 `Theme.Dock.contentInset`（96pt）留白，详情页操作条按 `Theme.Dock.overlayBottom`（66pt）抬到 Dock 顶边之上 12pt，`ProfileView` 用 `contentMargins(.bottom, for: .scrollContent)`；
 - 向下滚动时 Dock 收起，向上滚动或回到顶部恢复（`DockVisibility` + 各滚动视图的 `onScrollGeometryChange`），对应 iOS 26 的 `tabBarMinimizeBehavior(.onScrollDown)`；切换 Tab 时强制恢复；
 - 选中态用实底胶囊 + `matchedGeometryEffect` 滑动，不叠第二层玻璃。
 

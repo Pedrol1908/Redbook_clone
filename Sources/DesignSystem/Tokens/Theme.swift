@@ -28,10 +28,10 @@ enum Theme {
     enum Dock {
         /// Dock 胶囊本体高度
         static let height: CGFloat = 64
-        /// 胶囊底边相对安全区底边的额外偏移：0 = 贴齐安全区底边，与 iOS 26 系统 TabBar 位置一致
-        static let bottomOffset: CGFloat = 0
+        /// 胶囊整体向下偏移（正值 = 更靠近屏幕底边 / 小横条）。0 = 贴齐安全区底边
+        static let bottomOffset: CGFloat = 10
         /// 胶囊顶边到安全区底边的距离
-        static var topFromSafeArea: CGFloat { height + bottomOffset }
+        static var topFromSafeArea: CGFloat { height - bottomOffset }
         /// 浮层（详情页操作条）底边到安全区底边的距离：Dock 顶边之上 12pt
         static var overlayBottom: CGFloat { topFromSafeArea + 12 }
         /// 滚动内容底部留白
