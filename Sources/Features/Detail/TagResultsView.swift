@@ -8,7 +8,7 @@ struct TagResultsView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = SearchViewModel()
 
-    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    @State private var columns = 2
 
     var body: some View {
         ScrollView {
@@ -42,6 +42,7 @@ struct TagResultsView: View {
             .padding(.bottom, Theme.Spacing.xl)
         }
         .background(Theme.Color.background)
+        .reportWidth { columns = AdaptiveColumns.count(for: $0) }
         .navigationTitle("#\(keyword)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

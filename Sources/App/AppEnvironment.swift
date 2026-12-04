@@ -17,6 +17,11 @@ final class AppEnvironment {
     var selectedTab: RootTabView.AppTab = .feed
     /// 当前登录账号：启动先吃本地快照，再被网页状态覆盖。
     private(set) var account: XHSAccount?
+    /// 钥匙串里保存的账号（多账号）
+    private(set) var savedAccounts: [StoredAccount] = []
+    private(set) var currentAccountId: String?
+    /// 正在「添加账号」流程里：当前会话已清掉，等用户登录另一个号
+    private(set) var isAddingAccount = false
     /// 数据源每换一次就 +1，列表页据此强制刷新。
     private(set) var dataSourceVersion: Int = 0
     private(set) var isBootstrapping = false
@@ -30,7 +35,18 @@ final class AppEnvironment {
         self.accountStore = accountStore
         self.telemetry = Telemetry(settings: settings)
         self.account = accountStore.load()
+        self.savedAccounts = AccountVault.list()
+        self.currentAccountId = AccountVault.current()
         self.repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
+
+        // 桥不关心 cookie 存哪儿：启动时问环境要，页面变化时交给环境落盘
+        webBridge.cookieProvider = { [weak self] in
+            guard let id = self?.currentAccountId else { return [] }
+            return AccountVault.cookies(for: id)
+        }
+        webBridge.cookieSink = { [weak self] cookies in
+            await self?.persistCookies(cookies)
+        }
     }
 
     static func live() -> AppEnvironment {
@@ -101,7 +117,8 @@ final class AppEnvironment {
         }
         account = merged
         accountStore.save(merged)
-        await webBridge.snapshotCookies()
+        await persistCurrentAccount(merged)
+        isAddingAccount = false
     }
 
     /// 网页登录完成后调用：切到官方数据源、存 cookie、回首页。
@@ -112,13 +129,103 @@ final class AppEnvironment {
         settings.useFixtures = false
         await webBridge.snapshotCookies()
         await refreshAccount(reloadPage: true)
+        isAddingAccount = false
         reloadDataSource()
         selectedTab = .feed
     }
 
-    /// 退出登录：清 cookie、清站点数据、清本地账号快照。
+    // MARK: - 多账号
+
+    /// 把当前账号（资料 + cookie）写进钥匙串，并设为当前账号。
+    @MainActor
+    private func persistCurrentAccount(_ account: XHSAccount) async {
+        guard !account.userId.isEmpty else { return }
+        let cookies = await webBridge.cookieSnapshot()
+        var stored = AccountVault.list().first { $0.id == account.userId } ?? StoredAccount(
+            id: account.userId,
+            nickname: account.nickname,
+            avatar: account.avatar,
+            redId: account.redId,
+            cookies: [],
+            addedAt: Date(),
+            lastUsedAt: Date()
+        )
+        stored.nickname = account.nickname
+        stored.avatar = account.avatar
+        stored.redId = account.redId
+        if !cookies.isEmpty { stored.cookies = cookies.map(StoredCookie.init) }
+        stored.lastUsedAt = Date()
+        AccountVault.upsert(stored)
+        AccountVault.setCurrent(account.userId)
+        savedAccounts = AccountVault.list()
+        currentAccountId = account.userId
+    }
+
+    @MainActor
+    func persistCurrentAccountIfNeeded() async {
+        guard let account, account.isLoggedIn, !account.userId.isEmpty else { return }
+        await persistCurrentAccount(account)
+    }
+
+    /// 桥把 cookie 快照交回来时落盘（只更新当前账号）
+    @MainActor
+    private func persistCookies(_ cookies: [HTTPCookie]) async {
+        guard let id = currentAccountId, !cookies.isEmpty else { return }
+        AccountVault.updateCookies(cookies.map(StoredCookie.init), for: id)
+        savedAccounts = AccountVault.list()
+    }
+
+    /// 添加账号：先把当前账号存好，再清掉站点数据，让官方页面回到未登录态。
+    @MainActor
+    func beginAddAccount() async {
+        await persistCurrentAccountIfNeeded()
+        await webBridge.clearWebsiteData()
+        account = nil
+        accountStore.clear()
+        AccountVault.setCurrent(nil)
+        currentAccountId = nil
+        isAddingAccount = true
+        reloadDataSource()
+    }
+
+    /// 切换账号：存当前 → 清站点数据 → 恢复目标账号 cookie → 重新读账号。
+    @MainActor
+    func switchAccount(to id: String) async {
+        guard id != currentAccountId else { return }
+        await persistCurrentAccountIfNeeded()
+        await webBridge.clearWebsiteData()
+        _ = await webBridge.restoreCookies(AccountVault.cookies(for: id))
+        AccountVault.setCurrent(id)
+        currentAccountId = id
+        isAddingAccount = false
+        await refreshAccount(reloadPage: true)
+        reloadDataSource()
+    }
+
+    /// 从钥匙串里删掉一个账号；删的是当前账号就顺便退出登录。
+    @MainActor
+    func removeAccount(_ id: String) async {
+        AccountVault.remove(id: id)
+        savedAccounts = AccountVault.list()
+        guard currentAccountId == id else { return }
+        AccountVault.setCurrent(nil)
+        currentAccountId = nil
+        await webBridge.clearWebsiteData()
+        account = nil
+        accountStore.clear()
+        reloadDataSource()
+    }
+
+    /// 退出登录：删掉当前账号的快照 + 清站点数据。
     @MainActor
     func logout() async {
+        if let id = currentAccountId {
+            AccountVault.remove(id: id)
+            savedAccounts = AccountVault.list()
+        }
+        AccountVault.setCurrent(nil)
+        currentAccountId = nil
+        isAddingAccount = false
         await webBridge.logout()
         account = nil
         accountStore.clear()

@@ -6,8 +6,8 @@ struct FeedView: View {
     @State private var model = FeedViewModel()
     @State private var showLogin = false
 
-    /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
-    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    /// 按可用宽度算列数：iPhone 2 列，iPad 竖屏 3 列，横屏 4~5 列
+    @State private var columns = 2
     @State private var path: [DetailRoute] = []
 
     var body: some View {
@@ -21,6 +21,7 @@ struct FeedView: View {
                 .padding(.bottom, Theme.Spacing.xl)
             }
             .background(Theme.Color.background)
+            .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: DetailRoute.self) { route in

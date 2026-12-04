@@ -23,7 +23,7 @@ struct RootTabView: View {
                 }
 
                 Tab("发布", systemImage: "plus.circle", value: AppTab.compose) {
-                    PlaceholderView(title: "发布", systemImage: "plus.circle", note: "只读版本：第三方接口不支持发布，此处为后续预留")
+                    ComposeView()
                 }
 
                 Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
@@ -35,6 +35,8 @@ struct RootTabView: View {
                 }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
+            // iPad 上把 Dock 变成侧边栏
+            .tabViewStyle(.sidebarAdaptable)
 
             // 常驻隐藏 WebView：官方网页数据源需要一个一直活着的页面上下文
             WebViewHost(bridge: environment.webBridge)

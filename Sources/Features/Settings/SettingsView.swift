@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 设置页：数据源、账号、调试、外观、关于。
+/// 设置页：数据源、账号（多账号）、调试、外观、关于。
 /// 「我」页只负责展示账号细节，所有开关都收在这里。
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var showLogin = false
     @State private var showWebSource = false
+    @State private var showDiagnostics = false
     @State private var isWorking = false
     @State private var toast: String?
 
@@ -51,7 +52,7 @@ struct SettingsView: View {
                     Task {
                         await environment.logout()
                         isWorking = false
-                        toast = "已退出，cookie 与站点数据已清空"
+                        toast = "已退出，当前账号的快照已删除"
                     }
                 }
                 .disabled(!isLoggedIn || isWorking)
@@ -76,8 +77,65 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.Color.secondaryText)
             }
 
+            Section("多账号") {
+                if environment.savedAccounts.isEmpty {
+                    Text("还没有保存任何账号")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                } else {
+                    ForEach(environment.savedAccounts) { item in
+                        Button {
+                            Task { await environment.switchAccount(to: item.id) }
+                        } label: {
+                            HStack(spacing: Theme.Spacing.s) {
+                                RemoteImage(url: item.avatarURL, maxPixel: 96, showsProgress: false)
+                                    .frame(width: 32, height: 32)
+                                    .clipShape(Circle())
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.nickname.isEmpty ? "小红书用户" : item.nickname)
+                                        .font(Theme.Typography.body)
+                                        .foregroundStyle(Theme.Color.primaryText)
+                                    if !item.redId.isEmpty {
+                                        Text(item.redId)
+                                            .font(Theme.Typography.meta)
+                                            .foregroundStyle(Theme.Color.secondaryText)
+                                    }
+                                }
+
+                                Spacer()
+
+                                if item.id == environment.currentAccountId {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(Theme.Color.accent)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button("移除", role: .destructive) {
+                                Task { await environment.removeAccount(item.id) }
+                            }
+                        }
+                    }
+                }
+
+                Button("添加账号") {
+                    Task {
+                        await environment.beginAddAccount()
+                        showLogin = true
+                    }
+                }
+
+                Text("添加账号会先把当前账号的 cookie 存进钥匙串，再把网页退回未登录态；登录另一个号之后两个账号都能在列表里切。左滑可以移除。")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+
             Section("调试") {
                 Button("网页数据源探针") { showWebSource = true }
+                    .font(Theme.Typography.meta)
+                Button("WebView 资源占用") { showDiagnostics = true }
                     .font(Theme.Typography.meta)
             }
 
@@ -92,7 +150,7 @@ struct SettingsView: View {
                 LabeledContent("版本", value: Self.versionText)
                 LabeledContent("接口来源", value: "官方网页（WKWebView 登录态）")
                 LabeledContent("设计规范", value: "iOS 26 Liquid Glass")
-                Text("只读浏览：首页 / 搜索 / 笔记详情 / 评论。发布、私信、点赞等写操作不在当前版本。")
+                Text("只读浏览 + 互动：首页 / 搜索 / 笔记详情 / 评论 / 点赞收藏关注。发布要走官方创作服务平台，私信不在当前版本。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }
@@ -101,6 +159,7 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showLogin) { LoginView() }
         .sheet(isPresented: $showWebSource) { WebSourceView() }
+        .sheet(isPresented: $showDiagnostics) { WebViewDiagnosticsView() }
     }
 
     static var versionText: String {

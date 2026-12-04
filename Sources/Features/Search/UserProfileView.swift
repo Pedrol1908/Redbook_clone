@@ -12,7 +12,7 @@ struct UserProfileView: View {
     @State private var isWorking = false
     @State private var toastText: String?
 
-    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    @State private var columns = 2
     private var titleText: String {
         if let nickname = account?.nickname, !nickname.isEmpty { return nickname }
         return "用户"
@@ -51,6 +51,7 @@ struct UserProfileView: View {
             .padding(.bottom, Theme.Spacing.xl)
         }
         .background(Theme.Color.background)
+        .reportWidth { columns = AdaptiveColumns.count(for: $0) }
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

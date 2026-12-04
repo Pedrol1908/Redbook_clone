@@ -11,7 +11,7 @@ struct ProfileView: View {
     @State private var myNotes: [Note] = []
     @State private var notesError: String?
 
-    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    @State private var columns = 2
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
 
@@ -32,8 +32,11 @@ struct ProfileView: View {
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.top, Theme.Spacing.s)
                 .padding(.bottom, Theme.Spacing.xl)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
             .background(Theme.Color.background)
+            .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

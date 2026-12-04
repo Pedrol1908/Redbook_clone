@@ -6,6 +6,8 @@ struct NoteDetailView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = NoteDetailViewModel()
     @State private var showComments = false
+    /// iPad / 横屏：左图右文
+    @State private var isWide = false
 
     private var officialURL: URL? {
         var string = "https://www.xiaohongshu.com/explore/\(note.id)"
@@ -17,46 +19,27 @@ struct NoteDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                media
-                header
-
-                if let detail = model.detail {
-                    if !detail.body.isEmpty {
-                        Text(detail.body)
-                            .font(Theme.Typography.body)
-                            .foregroundStyle(Theme.Color.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, Theme.Spacing.m)
+            Group {
+                if isWide {
+                    HStack(alignment: .top, spacing: Theme.Spacing.l) {
+                        media
+                            .frame(maxWidth: .infinity)
+                        detailColumn
+                            .frame(maxWidth: .infinity)
                     }
-
-                    if !detail.tags.isEmpty {
-                        FlowRow(spacing: 6) {
-                            ForEach(detail.tags, id: \.self) { tag in
-                                NavigationLink(value: DetailRoute.tag(tag)) {
-                                    Text("#\(tag)")
-                                        .font(Theme.Typography.meta)
-                                        .foregroundStyle(Theme.Color.accent)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, Theme.Spacing.m)
+                    .padding(.horizontal, Theme.Spacing.l)
+                    .frame(maxWidth: 1180)
+                    .frame(maxWidth: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                        media
+                        detailColumn
                     }
-
-                    statsRow(detail)
                 }
-
-                if let errorText = model.errorText {
-                    Text(errorText)
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                        .padding(.horizontal, Theme.Spacing.m)
-                }
-
-                commentsPreview
             }
             .padding(.bottom, 140)
         }
+        .reportWidth { isWide = $0 >= 900 }
         .background(Theme.Color.background)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
@@ -104,6 +87,49 @@ struct NoteDetailView: View {
                 fallback: note.coverURL,
                 aspectRatio: note.aspectRatio
             )
+        }
+    }
+
+    // MARK: - 文字栏
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+            header
+
+            if let detail = model.detail {
+                if !detail.body.isEmpty {
+                    Text(detail.body)
+                        .font(Theme.Typography.body)
+                        .foregroundStyle(Theme.Color.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Theme.Spacing.m)
+                }
+
+                if !detail.tags.isEmpty {
+                    FlowRow(spacing: 6) {
+                        ForEach(detail.tags, id: \.self) { tag in
+                            NavigationLink(value: DetailRoute.tag(tag)) {
+                                Text("#\(tag)")
+                                    .font(Theme.Typography.meta)
+                                    .foregroundStyle(Theme.Color.accent)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Spacing.m)
+                }
+
+                statsRow(detail)
+            }
+
+            if let errorText = model.errorText {
+                Text(errorText)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+                    .padding(.horizontal, Theme.Spacing.m)
+            }
+
+            commentsPreview
         }
     }
 
@@ -272,6 +298,8 @@ struct NoteDetailView: View {
             .padding(.horizontal, Theme.Spacing.m)
             .padding(.bottom, Theme.Spacing.s)
         }
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
     }
 
     private var canSend: Bool {

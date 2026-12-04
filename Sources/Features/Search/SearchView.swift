@@ -6,8 +6,8 @@ struct SearchView: View {
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
 
-    /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
-    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    /// 按可用宽度算列数：iPhone 2 列，iPad 竖屏 3 列，横屏 4~5 列
+    @State private var columns = 2
 
     private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
 
@@ -45,6 +45,7 @@ struct SearchView: View {
                 .padding(.bottom, Theme.Spacing.xl)
             }
             .background(Theme.Color.background)
+            .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .onChange(of: model.keyword) { _, newValue in
                 suggestionTask?.cancel()
                 let keyword = newValue.trimmingCharacters(in: .whitespacesAndNewlines)

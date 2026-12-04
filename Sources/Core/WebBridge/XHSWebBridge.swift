@@ -98,37 +98,52 @@ final class XHSWebBridge: NSObject {
         load(pending)
     }
 
-    // MARK: - 登录态持久化（钥匙串 ↔ WKWebsiteDataStore）
+    // MARK: - 登录态持久化（桥只负责搬运 cookie，存哪儿由 AppEnvironment 决定）
 
-    /// 启动时把钥匙串里的 cookie 塞回 WKWebView；已经存在的同名同域 cookie 不覆盖。
-    func restoreCookiesIfNeeded() async {
-        guard !cookiesRestored else { return }
+    /// 启动时由 AppEnvironment 注入：当前账号要恢复的 cookie
+    var cookieProvider: (() async -> [HTTPCookie])?
+    /// cookie 快照交给 AppEnvironment 落盘
+    var cookieSink: (([HTTPCookie]) async -> Void)?
+
+    /// 当前 WKWebView 里的 xiaohongshu.com cookie
+    func cookieSnapshot() async -> [HTTPCookie] {
+        let cookies = await Self.allCookies(in: WKWebsiteDataStore.default().httpCookieStore)
+        return cookies.filter { $0.domain.contains("xiaohongshu.com") }
+    }
+
+    /// 把给定 cookie 塞回 WKWebView；已经存在的同名同域 cookie 不覆盖。返回实际恢复的个数。
+    @discardableResult
+    func restoreCookies(_ cookies: [HTTPCookie]) async -> Int {
         let store = WKWebsiteDataStore.default().httpCookieStore
         let existing = await Self.allCookies(in: store)
         var known = Set<String>()
         for cookie in existing { known.insert("\(cookie.domain)|\(cookie.name)") }
         var restored = 0
-        for cookie in CookieVault.load() where !known.contains("\(cookie.domain)|\(cookie.name)") {
+        for cookie in cookies where !known.contains("\(cookie.domain)|\(cookie.name)") {
             await Self.setCookie(cookie, in: store)
             restored += 1
         }
         cookiesRestored = true
-        if restored > 0 { lastResult = "已从钥匙串恢复 \(restored) 个 cookie" }
+        if restored > 0 { lastResult = "已恢复 \(restored) 个 cookie" }
+        return restored
     }
 
-    /// 把当前 WKWebView 里的 xiaohongshu.com cookie 快照进钥匙串。
+    func restoreCookiesIfNeeded() async {
+        guard !cookiesRestored else { return }
+        let cookies = await cookieProvider?() ?? []
+        _ = await restoreCookies(cookies)
+    }
+
+    /// 把当前 cookie 交给 AppEnvironment 落盘
     func snapshotCookies() async {
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        let cookies = await Self.allCookies(in: store)
-        let mine = cookies.filter { $0.domain.contains("xiaohongshu.com") }
+        let mine = await cookieSnapshot()
         guard !mine.isEmpty else { return }
-        CookieVault.save(mine)
-        lastResult = "cookie 快照已写入钥匙串（\(mine.count) 个）"
+        await cookieSink?(mine)
+        lastResult = "cookie 快照已更新（\(mine.count) 个）"
     }
 
-    /// 退出登录：清钥匙串 + 清 WKWebView 的 cookie / localStorage / IndexedDB。
-    func logout() async {
-        CookieVault.clear()
+    /// 清掉 WKWebView 的 cookie / localStorage / IndexedDB（切账号、退出登录都用它）
+    func clearWebsiteData() async {
         let store = WKWebsiteDataStore.default()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
@@ -136,7 +151,12 @@ final class XHSWebBridge: NSObject {
             }
         }
         cookiesRestored = true
-        lastResult = "已清空站点数据与钥匙串 cookie"
+    }
+
+    /// 退出登录：清站点数据后回到首页
+    func logout() async {
+        await clearWebsiteData()
+        lastResult = "已清空站点数据"
         load(Self.defaultExploreURL)
     }
 
@@ -648,6 +668,10 @@ final class XHSWebBridge: NSObject {
 
     private func scheduleIdleSleep() {
         idleTask?.cancel()
+        guard idleTimeout > 0 else {
+            idleTask = nil
+            return
+        }
         let timeout = idleTimeout
         idleTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
