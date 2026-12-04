@@ -295,7 +295,7 @@ struct LoginView: View {
             }
 
             HStack {
-                Text(bridge.isLoaded ? "网页内核：已加载" : "网页内核：加载中…")
+                Text("网页内核：\(bridge.kernelText)")
                     .font(.system(size: 11))
                     .foregroundStyle(Color(.tertiaryLabel))
                 Spacer()

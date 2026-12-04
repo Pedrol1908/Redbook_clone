@@ -7,22 +7,27 @@ import WebKit
 /// 我们在页面上下文里发同源请求，再把 JSON 拿回原生。
 ///
 /// 实现要点：
-/// - 必须用 callAsyncJavaScript：脚本被当作 async 函数体，可以 await fetch。
-///   evaluateJavaScript 遇到 Promise 会直接报「执行 JavaScript 返回结果的类型不受支持」；
+/// - 用 callAsyncJavaScript（脚本当作 async 函数体，可 await fetch）；evaluateJavaScript 不认 Promise；
 /// - 脚本跑在 .page 内容世界，才能用站点自己装好的 fetch 签名；
-/// - 不改写页面原型，只做只读探针与同源请求；
-/// - WKWebView 由 WebViewHost 每次创建，桥只持弱引用，退出页面即释放。
+/// - 请求前先确认页面真的加载完（域名对 + readyState complete + 站点状态对象在），
+///   否则相对路径没有 base，fetch 会直接抛 "URL is not valid"；
+/// - URL 一律写绝对地址，避免依赖文档 base；
+/// - 不改写页面原型；WKWebView 每次新建，桥只持弱引用。
 @Observable
 final class XHSWebBridge: NSObject {
+    private static let origin = "https://www.xiaohongshu.com"
+
     private weak var webView: WKWebView?
     private(set) var isLoaded = false
     private(set) var isBusy = false
     var lastResult: String = ""
+    var kernelText: String = "加载中…"
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
         webView.navigationDelegate = self
         isLoaded = false
+        kernelText = "加载中…"
         load()
     }
 
@@ -30,11 +35,13 @@ final class XHSWebBridge: NSObject {
         webView?.navigationDelegate = nil
         webView = nil
         isLoaded = false
+        kernelText = "未挂载"
     }
 
     func load(_ urlString: String = "https://www.xiaohongshu.com/explore") {
         guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
+        kernelText = "加载中…"
         webView.load(URLRequest(url: url))
     }
 
@@ -68,6 +75,40 @@ final class XHSWebBridge: NSObject {
         }
     }
 
+    // MARK: - 页面就绪探测
+
+    private static let probeJS = """
+    return JSON.stringify({
+      href: location.href,
+      ready: document.readyState,
+      hasState: !!window.__INITIAL_STATE__
+    });
+    """
+
+    /// 等页面真正可用：域名是 xiaohongshu、文档 complete、站点状态对象已注入
+    func waitUntilReady(timeout: TimeInterval = 25) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let raw = await run(Self.probeJS, timeout: 5)
+            if let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let href = obj["href"] as? String {
+                let ready = (obj["ready"] as? String) == "complete"
+                let hasState = (obj["hasState"] as? Bool) ?? false
+                kernelText = "\(ready ? "complete" : "loading") · \(hasState ? "state✓" : "state✗")"
+                if href.contains("xiaohongshu.com"), ready, hasState {
+                    isLoaded = true
+                    kernelText = "就绪"
+                    return true
+                }
+            } else {
+                kernelText = "探测失败"
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        return false
+    }
+
     // MARK: - 验证用探针
 
     func checkLogin() async {
@@ -75,7 +116,7 @@ final class XHSWebBridge: NSObject {
         const s = window.__INITIAL_STATE__ || {};
         const u = (s.user && s.user.userInfo) || null;
         return JSON.stringify({
-          url: location.href,
+          href: location.href,
           cookieHasSession: document.cookie.indexOf('web_session') >= 0,
           cookieHasA1: document.cookie.indexOf('a1') >= 0,
           loggedIn: !!(u && (u.userId || u.nickname)),
@@ -85,7 +126,6 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
-    /// 只读：页面自己拉完数据后，状态里有没有笔记
     func readState() async {
         await perform("""
         const s = window.__INITIAL_STATE__ || {};
@@ -124,19 +164,11 @@ final class XHSWebBridge: NSObject {
         await perform(fetchJS(path: path, method: "GET", body: nil))
     }
 
-    /// 等页面加载完成（站点的签名脚本装好之后才能发登录请求）
-    func waitUntilLoaded(timeout: TimeInterval = 8) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !isLoaded && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-        }
-    }
-
     // MARK: - 登录（手机号验证码 / 扫码）
 
     /// 发送短信验证码：GET /api/sns/web/v2/login/send_code
     func sendLoginCode(phone: String, zone: String) async -> String {
-        await waitUntilLoaded()
+        guard await waitUntilReady() else { return notReady() }
         return await perform(rawFetchJS(
             path: "/api/sns/web/v2/login/send_code?phone=\(phone)&zone=\(zone)&type=login",
             method: "GET",
@@ -146,20 +178,20 @@ final class XHSWebBridge: NSObject {
 
     /// 验证码登录：POST /api/sns/web/v2/login/code
     func loginWithCode(phone: String, code: String, zone: String) async -> String {
-        await waitUntilLoaded()
+        guard await waitUntilReady() else { return notReady() }
         let body = "{\"phone\":\"\(phone)\",\"code\":\"\(code)\",\"zone\":\"\(zone)\",\"type\":\"login\"}"
         return await perform(rawFetchJS(path: "/api/sns/web/v2/login/code", method: "POST", body: body))
     }
 
     /// 创建扫码登录二维码：POST /api/sns/web/v1/login/qrcode/create
     func createLoginQrCode() async -> String {
-        await waitUntilLoaded()
+        guard await waitUntilReady() else { return notReady() }
         return await perform(rawFetchJS(path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: "{}"))
     }
 
     /// 轮询二维码状态：GET /api/sns/web/v1/login/qrcode/status
     func pollLoginQrCode(qrId: String) async -> String {
-        await waitUntilLoaded()
+        guard await waitUntilReady() else { return notReady() }
         return await perform(rawFetchJS(
             path: "/api/sns/web/v1/login/qrcode/status?qr_id=\(qrId)",
             method: "GET",
@@ -169,8 +201,12 @@ final class XHSWebBridge: NSObject {
 
     /// 当前登录用户：GET /api/sns/web/v2/user/me
     func fetchMe() async -> String {
-        await waitUntilLoaded()
+        guard await waitUntilReady() else { return notReady() }
         return await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
+    }
+
+    private func notReady() -> String {
+        "{\"error\":\"页面未就绪\",\"kernel\":\"\(Self.escape(kernelText))\"}"
     }
 
     // MARK: - 私有
@@ -189,7 +225,7 @@ final class XHSWebBridge: NSObject {
         let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
         return """
         try {
-          const res = await fetch('\(path)', {
+          const res = await fetch('\(Self.origin)\(path)', {
             method: '\(method)',
             headers: {
               'Content-Type': 'application/json;charset=UTF-8',
@@ -205,7 +241,7 @@ final class XHSWebBridge: NSObject {
             head: text.slice(0, 1200)
           });
         } catch (e) {
-          return JSON.stringify({ error: String(e) });
+          return JSON.stringify({ error: String(e), href: location.href, ready: document.readyState });
         }
         """
     }
@@ -215,7 +251,7 @@ final class XHSWebBridge: NSObject {
         let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
         return """
         try {
-          const res = await fetch('\(path)', {
+          const res = await fetch('\(Self.origin)\(path)', {
             method: '\(method)',
             headers: {
               'Content-Type': 'application/json;charset=UTF-8',
@@ -227,7 +263,7 @@ final class XHSWebBridge: NSObject {
           const text = await res.text();
           return JSON.stringify({ status: res.status, text: text.slice(0, 4000) });
         } catch (e) {
-          return JSON.stringify({ error: String(e) });
+          return JSON.stringify({ error: String(e), href: location.href, ready: document.readyState });
         }
         """
     }
@@ -247,13 +283,14 @@ final class XHSWebBridge: NSObject {
 extension XHSWebBridge: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoaded = true
+        kernelText = "已加载"
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        lastResult = "load failed: \(error.localizedDescription)"
+        kernelText = "加载失败：\(error.localizedDescription)"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        lastResult = "load failed: \(error.localizedDescription)"
+        kernelText = "加载失败：\(error.localizedDescription)"
     }
 }
