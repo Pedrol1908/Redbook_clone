@@ -12,6 +12,8 @@ struct XHSAccount: Codable, Equatable {
     var follows: Int = 0
     var fans: Int = 0
     var interaction: Int = 0
+    /// 看别人主页时的关注状态；自己的账号用不到
+    var isFollowed: Bool = false
     var isLoggedIn: Bool = false
     var updatedAt: Date = Date()
 
@@ -89,6 +91,20 @@ extension XHSAccount {
         follows = number("follows", "followsCount", "followCount", "following")
         fans = number("fans", "fansCount", "followerCount", "followers")
         interaction = number("interaction", "interactionCount", "likeAndCollect", "likesAndCollects")
+        func followedFlag() -> Bool {
+            for key in ["followed", "isFollowed", "followStatus"] {
+                guard let raw = info[key] else { continue }
+                if let flag = raw as? Bool { return flag }
+                if let number = raw as? NSNumber { return number.boolValue }
+                if let text = raw as? String {
+                    let lower = text.lowercased()
+                    return !(lower.isEmpty || lower == "none" || lower == "unfollow" || lower == "0" || lower == "false")
+                }
+            }
+            return false
+        }
+
+        isFollowed = followedFlag()
         let flag = (obj["loggedIn"] as? Bool) ?? false
         isLoggedIn = flag || !nickname.isEmpty || !userId.isEmpty
         updatedAt = Date()

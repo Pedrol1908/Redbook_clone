@@ -27,7 +27,7 @@ struct RootTabView: View {
                 }
 
                 Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
-                    PlaceholderView(title: "消息", systemImage: "bubble.left", note: "只读版本：私信需要登录态，暂不接入")
+                    InboxView()
                 }
 
                 Tab("我", systemImage: "person", value: AppTab.profile) {

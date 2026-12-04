@@ -65,7 +65,11 @@ struct LoginView: View {
                 }
             }
         }
+        .onAppear {
+            bridge.userFacingActive = true
+        }
         .onDisappear {
+            bridge.userFacingActive = false
             bridge.detach()
         }
     }

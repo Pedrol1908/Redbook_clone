@@ -58,6 +58,19 @@ enum JSONValue: Decodable {
         }
     }
 
+    var boolValue: Bool? {
+        switch self {
+        case .bool(let b): return b
+        case .number(let n): return n != 0
+        case .string(let s):
+            let lower = s.lowercased()
+            if lower == "true" || lower == "1" { return true }
+            if lower == "false" || lower == "0" || lower == "none" { return false }
+            return nil
+        default: return nil
+        }
+    }
+
     var arrayValue: [JSONValue]? {
         if case .array(let a) = self { return a }
         return nil

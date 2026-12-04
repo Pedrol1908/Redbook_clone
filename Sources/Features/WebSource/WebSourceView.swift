@@ -67,6 +67,8 @@ struct WebSourceView: View {
                 .frame(height: 200)
                 .background(Theme.Color.surface)
             }
+            .onAppear { bridge.userFacingActive = true }
+            .onDisappear { bridge.userFacingActive = false }
             .navigationTitle("小红书网页数据源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

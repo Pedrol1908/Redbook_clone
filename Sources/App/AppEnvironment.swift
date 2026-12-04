@@ -10,6 +10,8 @@ final class AppEnvironment {
     let settings: AppSettings
     /// 官方网页数据源桥（WKWebView 登录态 + 站点签名）。
     let webBridge = XHSWebBridge()
+    /// 官方网页数据源的完整能力（读写都走它），与当前选中的数据源无关。
+    lazy var webClient = WebViewClient(bridge: webBridge)
     /// 当前选中的 Tab（登录成功后要跳回首页）
     var selectedTab: RootTabView.AppTab = .feed
     /// 当前登录账号：启动先吃本地快照，再被网页状态覆盖。

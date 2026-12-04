@@ -32,6 +32,18 @@ final class XHSWebBridge: NSObject {
     var lastResult: String = ""
     var kernelText: String = "未挂载"
 
+    // MARK: - 统计与空闲休眠
+
+    /// 一共发起过多少次页面加载（诊断面板用）
+    private(set) var navigationCount = 0
+    private(set) var lastActivityAt = Date()
+    private(set) var isAsleep = false
+    /// 有可见的网页界面（登录页 / 调试页）时不要休眠，否则用户正在操作页面会被刷掉
+    var userFacingActive = false
+    /// 空闲多久后把隐藏 WebView 挂到 about:blank，省内存与电量
+    var idleTimeout: TimeInterval = 90
+    private var idleTask: Task<Void, Never>?
+
     /// cookie 是否已经从钥匙串恢复过；没恢复之前不发起页面加载，否则第一页就是未登录态。
     private var cookiesRestored = false
     private var restoreTask: Task<Void, Never>?
@@ -61,6 +73,9 @@ final class XHSWebBridge: NSObject {
     func load(_ urlString: String = XHSWebBridge.defaultExploreURL) {
         guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
+        isAsleep = false
+        navigationCount += 1
+        touch()
         kernelText = "加载中…"
         if cookiesRestored {
             webView.load(URLRequest(url: url))
@@ -144,11 +159,11 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 在页面上下文执行 JS
 
-    func run(_ js: String, timeout: TimeInterval = 20) async -> String {
+    func run(_ js: String, arguments: [String: Any] = [:], timeout: TimeInterval = 20) async -> String {
         await withTaskGroup(of: String.self) { group in
             group.addTask { [weak self] in
                 guard let self else { return "{\"error\":\"bridge released\"}" }
-                return await self.evaluate(js)
+                return await self.evaluate(js, arguments: arguments)
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
@@ -161,10 +176,10 @@ final class XHSWebBridge: NSObject {
     }
 
     @MainActor
-    private func evaluate(_ js: String) async -> String {
+    func evaluate(_ js: String, arguments: [String: Any] = [:]) async -> String {
         guard let webView else { return "{\"error\":\"no web view\"}" }
         do {
-            let value = try await webView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
+            let value = try await webView.callAsyncJavaScript(js, arguments: arguments, in: nil, contentWorld: .page)
             if let text = value as? String { return text }
             return "{\"error\":\"result is not a string\"}"
         } catch {
@@ -613,13 +628,47 @@ final class XHSWebBridge: NSObject {
     // MARK: - 私有
 
     @discardableResult
-    private func perform(_ js: String) async -> String {
+    func perform(_ js: String, arguments: [String: Any] = [:]) async -> String {
         isBusy = true
         lastResult = "运行中…"
-        let result = await run(js)
+        touch()
+        let result = await run(js, arguments: arguments)
         lastResult = result
         isBusy = false
         return result
+    }
+
+    // MARK: - 空闲休眠（省内存与电量）
+
+    /// 记录一次活动，并把休眠定时器重新计时
+    func touch() {
+        lastActivityAt = Date()
+        scheduleIdleSleep()
+    }
+
+    private func scheduleIdleSleep() {
+        idleTask?.cancel()
+        let timeout = idleTimeout
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            await MainActor.run { self.sleep() }
+        }
+    }
+
+    /// 把隐藏 WebView 挂到 about:blank：WebContent 进程可以被回收，页面里的定时器与视频全部停掉。
+    func sleep() {
+        guard !isAsleep, !userFacingActive, let webView else { return }
+        isAsleep = true
+        isLoaded = false
+        kernelText = "已休眠"
+        webView.load(URLRequest(url: URL(string: "about:blank")!))
+    }
+
+    func wake() {
+        guard isAsleep else { return }
+        isAsleep = false
+        load(Self.defaultExploreURL)
     }
 
     private static func escape(_ text: String) -> String {

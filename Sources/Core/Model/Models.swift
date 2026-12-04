@@ -11,6 +11,8 @@ struct Note: Identifiable, Hashable {
     let aspectRatio: CGFloat
     let likeCount: Int
     let isVideo: Bool
+    /// 作者 userId（DOM 卡片从作者链接里取）
+    var authorId: String = ""
 }
 
 struct NoteDetail: Identifiable {
@@ -19,11 +21,21 @@ struct NoteDetail: Identifiable {
     let body: String
     let author: NoteAuthor
     let images: [URL]
-    let videoURL: URL?
-    let likeCount: Int
-    let collectCount: Int
-    let commentCount: Int
+    var videoURL: URL?
+    /// 备用线路：主地址过期或 403 时换一条
+    var videoBackupURLs: [URL] = []
+    /// 秒
+    var videoDuration: Double = 0
+    var likeCount: Int
+    var collectCount: Int
+    var commentCount: Int
+    var shareCount: Int = 0
+    var isLiked: Bool = false
+    var isCollected: Bool = false
+    var isFollowed: Bool = false
     let tags: [String]
+
+    var isVideo: Bool { videoURL != nil }
 }
 
 struct NoteAuthor: Hashable {
@@ -39,6 +51,7 @@ struct Comment: Identifiable, Hashable {
     let likeCount: Int
     let subCommentCount: Int
     let createdAt: String
+    var isLiked: Bool = false
 }
 
 struct CommentPage {
@@ -73,11 +86,11 @@ extension Note {
         self.title = card.first("title", "displayTitle", "desc")?.stringValue ?? ""
         self.authorName = user.first("nickname", "nickName", "name")?.stringValue ?? "未知用户"
         self.authorAvatarURL = user.first("avatar", "image", "avatarUrl")?.urlValue
+        self.authorId = user.first("userId", "id", "user_id")?.stringValue ?? ""
         self.coverURL = cover?.first("url", "urlDefault", "urlPre")?.urlValue ?? cover?.urlValue
         self.aspectRatio = ratio
         let interact = card.first("interactInfo")
-        self.likeCount = interact?.first("likedCount", "likeCount", "likes")?.intValue
-            ?? card.first("likedCount", "likeCount", "likes")?.intValue ?? 0
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount", "likes") ?? card.first("likedCount", "likeCount", "likes"))
         self.isVideo = card.first("type")?.stringValue == "video"
     }
 }
@@ -100,15 +113,45 @@ extension NoteDetail {
             avatarURL: user.first("avatar", "avatarUrl")?.urlValue
         )
         self.images = images
-        self.videoURL = note.first("video", "videoUrl")?.first("url", "masterUrl")?.urlValue
+
+        // 视频：官方状态里是 note.video.media.stream.h264[].masterUrl（带签名，http 协议）
+        let stream = note.first("video")?.first("media")?.first("stream")
+        let candidates = (stream?.first("h264")?.arrayValue ?? [])
+            + (stream?.first("h265")?.arrayValue ?? [])
+            + (stream?.first("av1")?.arrayValue ?? [])
+        func upgrade(_ url: URL?) -> URL? {
+            guard let url else { return nil }
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+            if comps.scheme == "http" { comps.scheme = "https" }
+            return comps.url ?? url
+        }
+        self.videoURL = upgrade(candidates.first?.first("masterUrl")?.urlValue)
+        var backups: [URL] = []
+        if let first = candidates.first, let list = first.first("backupUrls")?.arrayValue {
+            backups.append(contentsOf: list.compactMap { upgrade($0.urlValue) })
+        }
+        for item in candidates.dropFirst() {
+            if let url = upgrade(item.first("masterUrl")?.urlValue) { backups.append(url) }
+        }
+        self.videoBackupURLs = backups
+        let rawDuration = candidates.first?.first("videoDuration")?.doubleValue
+            ?? note.first("video")?.first("capa")?.first("duration")?.doubleValue
+            ?? 0
+        // 官方给的是毫秒
+        self.videoDuration = rawDuration > 1000 ? rawDuration / 1000 : rawDuration
+
         let interact = note.first("interactInfo")
-        self.likeCount = interact?.first("likedCount", "likeCount")?.intValue
-            ?? note.first("likedCount", "likeCount")?.intValue ?? 0
-        self.collectCount = interact?.first("collectedCount", "collectCount")?.intValue
-            ?? note.first("collectedCount", "collectCount")?.intValue ?? 0
-        self.commentCount = interact?.first("commentCount")?.intValue
-            ?? note.first("commentCount")?.intValue ?? 0
-        self.tags = note.first("tagList", "tags")?.arrayValue?.compactMap { $0.first("name")?.stringValue ?? $0.stringValue } ?? []
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount") ?? note.first("likedCount", "likeCount"))
+        self.collectCount = CountParser.parse(interact?.first("collectedCount", "collectCount") ?? note.first("collectedCount", "collectCount"))
+        self.commentCount = CountParser.parse(interact?.first("commentCount") ?? note.first("commentCount"))
+        self.shareCount = CountParser.parse(interact?.first("shareCount"))
+        self.isLiked = interact?.first("liked")?.boolValue ?? false
+        self.isCollected = interact?.first("collected")?.boolValue ?? false
+        self.isFollowed = FollowFlag.parse(interact?.first("followed"))
+
+        var tags = note.first("tagList", "tags")?.arrayValue?.compactMap { $0.first("name")?.stringValue ?? $0.stringValue } ?? []
+        if tags.isEmpty { tags = TopicExtractor.topics(in: self.body) }
+        self.tags = tags
     }
 }
 
@@ -125,9 +168,19 @@ extension Comment {
         )
         self.text = json.first("content", "text")?.stringValue ?? ""
         let interact = json.first("interactInfo")
-        self.likeCount = interact?.first("likedCount", "likeCount")?.intValue
-            ?? json.first("likedCount", "likeCount")?.intValue ?? 0
-        self.subCommentCount = json.first("subCommentCount", "replyCount")?.intValue ?? 0
-        self.createdAt = json.first("createTime", "time")?.stringValue ?? ""
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount") ?? json.first("likedCount", "likeCount"))
+        self.subCommentCount = CountParser.parse(json.first("subCommentCount", "replyCount"))
+        self.isLiked = interact?.first("liked")?.boolValue ?? false
+        self.createdAt = Self.timeText(json.first("createTime", "time"))
+    }
+
+    private static func timeText(_ value: JSONValue?) -> String {
+        guard let value else { return "" }
+        if let text = value.stringValue, !text.isEmpty, Double(text) == nil { return text }
+        guard let number = value.doubleValue else { return value.stringValue ?? "" }
+        let seconds = number > 1_000_000_000_000 ? number / 1000 : number
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        return formatter.localizedString(for: Date(timeIntervalSince1970: seconds), relativeTo: Date())
     }
 }

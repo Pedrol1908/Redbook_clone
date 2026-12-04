@@ -2,6 +2,7 @@ import Foundation
 
 /// 官方网页数据源：让常驻的隐藏 WKWebView 加载官方页面，页面自己带签名拉数据，
 /// 我们读它的 __INITIAL_STATE__（状态没跟上时退回读渲染好的 DOM），再映射成现有的 Note / NoteDetail / Comment。
+/// 写操作（点赞 / 收藏 / 关注 / 评论）在同一个页面上下文里点官方按钮完成。
 final class WebViewClient: XHSAPI {
     private let bridge: XHSWebBridge
 
@@ -89,6 +90,107 @@ final class WebViewClient: XHSAPI {
             return try JSONDecoder().decode(JSONValue.self, from: data)
         } catch {
             throw APIError.decoding("JSON 解析失败：\(raw.prefix(200))")
+        }
+    }
+
+    static func parseInteraction(_ raw: String) throws -> InteractionState {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError.decoding("互动结果解析失败：\(raw.prefix(120))")
+        }
+        if let ok = obj["ok"] as? Bool, ok == false {
+            throw APIError.transport("官方页面没找到操作入口（\(obj["reason"] as? String ?? "unknown")）")
+        }
+        let state = (obj["state"] as? [String: Any]) ?? obj
+        return InteractionState(
+            isLiked: (state["liked"] as? Bool) ?? false,
+            isCollected: (state["collected"] as? Bool) ?? false,
+            isFollowed: (state["followed"] as? Bool) ?? false,
+            likeCount: CountParser.parse(state["likedCount"] as? String),
+            collectCount: CountParser.parse(state["collectedCount"] as? String),
+            commentCount: CountParser.parse(state["commentCount"] as? String)
+        )
+    }
+}
+
+// MARK: - 写操作与扩展读取
+
+extension WebViewClient: XHSWriteAPI {
+    func toggleLike(noteId: String) async throws -> InteractionState {
+        let raw = await bridge.toggleLike(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId))
+        return try Self.parseInteraction(raw)
+    }
+
+    func toggleCollect(noteId: String) async throws -> InteractionState {
+        let raw = await bridge.toggleCollect(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId))
+        return try Self.parseInteraction(raw)
+    }
+
+    func toggleFollow(userId: String) async throws -> Bool {
+        let raw = await bridge.toggleFollow(userId: userId)
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError.decoding("关注结果解析失败：\(raw.prefix(120))")
+        }
+        if let ok = obj["ok"] as? Bool, ok == false {
+            throw APIError.transport("官方页面没找到关注按钮（\(obj["reason"] as? String ?? "unknown")）")
+        }
+        return (obj["followed"] as? Bool) ?? false
+    }
+
+    func postComment(noteId: String, text: String) async throws -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw APIError.transport("评论内容是空的") }
+        let raw = await bridge.postComment(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId), text: trimmed)
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw APIError.decoding("评论结果解析失败：\(raw.prefix(120))")
+        }
+        if let ok = obj["ok"] as? Bool, ok { return true }
+        throw APIError.transport("评论没发出去（\(obj["reason"] as? String ?? "unknown")）")
+    }
+
+    func searchUsers(keyword: String) async throws -> [UserCard] {
+        let raw = await bridge.readUserSearchCards(keyword: keyword)
+        guard let data = raw.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let items = json.arrayValue else { return [] }
+        return items.compactMap(UserCard.init(json:))
+    }
+
+    /// 话题：从搜索结果笔记的正文 / 标题里抽 #名字[话题]#，按出现次数排序
+    func searchTopics(keyword: String) async throws -> [TopicItem] {
+        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        guard await bridge.loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)") else { return [] }
+        let raw = await bridge.readSearchCards()
+        guard let data = raw.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let items = json.arrayValue else { return [] }
+
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for item in items {
+            let card = item.first("noteCard") ?? item
+            let text = (card.first("desc")?.stringValue ?? "")
+                + " "
+                + (card.first("displayTitle", "title")?.stringValue ?? "")
+            for name in TopicExtractor.topics(in: text) {
+                if counts[name] == nil { order.append(name) }
+                counts[name, default: 0] += 1
+            }
+        }
+        return order
+            .map { TopicItem(name: $0, noteCount: counts[$0] ?? 0) }
+            .sorted { $0.noteCount > $1.noteCount }
+    }
+
+    func notifications(kind: NotificationItem.Kind) async throws -> [NotificationItem] {
+        let raw = await bridge.readNotifications(kind: kind.rawValue)
+        guard let data = raw.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let list = json.first("list")?.arrayValue else { return [] }
+        return list.enumerated().compactMap { index, item in
+            NotificationItem(json: item, kind: kind, index: index)
         }
     }
 }

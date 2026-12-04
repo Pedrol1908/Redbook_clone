@@ -9,17 +9,20 @@ struct SearchView: View {
     /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
     private var columns: Int { sizeClass == .regular ? 3 : 2 }
 
+    private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
                     searchField
+                    scopePicker
 
-                    if !model.suggestions.isEmpty && model.notes.isEmpty {
+                    if !model.suggestions.isEmpty && !hasResults {
                         suggestionSection
                     }
 
-                    if !model.history.isEmpty && model.notes.isEmpty {
+                    if !model.history.isEmpty && !hasResults && !model.isSearching {
                         historySection
                     }
 
@@ -30,16 +33,13 @@ struct SearchView: View {
                             .padding(.vertical, Theme.Spacing.m)
                     }
 
-                    if !model.notes.isEmpty {
-                        WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
-                            ForEach(model.notes) { note in
-                                NavigationLink(value: DetailRoute.note(note)) {
-                                    NoteCard(note: note)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                    if model.isSearching && !hasResults {
+                        SkeletonFeed(columns: columns)
                     }
+
+                    if !model.users.isEmpty { userSection }
+                    if !model.topics.isEmpty { topicSection }
+                    if !model.notes.isEmpty { notesSection }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.bottom, Theme.Spacing.xl)
@@ -61,7 +61,13 @@ struct SearchView: View {
             .onChange(of: environment.dataSourceVersion) { _, _ in
                 let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !keyword.isEmpty else { return }
-                Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+                Task {
+                    await model.submit(
+                        repository: environment.repository,
+                        telemetry: environment.telemetry,
+                        client: environment.webClient
+                    )
+                }
             }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
@@ -85,7 +91,13 @@ struct SearchView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit {
-                    Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+                    Task {
+                        await model.submit(
+                            repository: environment.repository,
+                            telemetry: environment.telemetry,
+                            client: environment.webClient
+                        )
+                    }
                 }
             if !model.keyword.isEmpty {
                 Button {
@@ -102,6 +114,26 @@ struct SearchView: View {
         .padding(.top, Theme.Spacing.s)
     }
 
+    private var scopePicker: some View {
+        Picker("范围", selection: $model.scope) {
+            ForEach(SearchScope.allCases, id: \.self) { scope in
+                Text(scope.title).tag(scope)
+            }
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: model.scope) { _, _ in
+            let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !keyword.isEmpty else { return }
+            Task {
+                await model.submit(
+                    repository: environment.repository,
+                    telemetry: environment.telemetry,
+                    client: environment.webClient
+                )
+            }
+        }
+    }
+
     private var suggestionSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             Text("联想")
@@ -111,7 +143,13 @@ struct SearchView: View {
                 Button {
                     model.keyword = item
                     model.suggestions = []
-                    Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+                    Task {
+                        await model.submit(
+                            repository: environment.repository,
+                            telemetry: environment.telemetry,
+                            client: environment.webClient
+                        )
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -138,13 +176,18 @@ struct SearchView: View {
                 Spacer()
                 Button("清空") { model.clearHistory() }
                     .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
             }
             FlowRow(spacing: Theme.Spacing.s) {
                 ForEach(model.history, id: \.self) { item in
                     Button {
                         model.keyword = item
-                        Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+                        Task {
+                            await model.submit(
+                                repository: environment.repository,
+                                telemetry: environment.telemetry,
+                                client: environment.webClient
+                            )
+                        }
                     } label: {
                         Text(item)
                             .font(Theme.Typography.meta)
@@ -154,6 +197,98 @@ struct SearchView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
+
+    private var userSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text("用户")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Color.primaryText)
+
+            ForEach(model.users) { user in
+                NavigationLink {
+                    UserProfileView(userId: user.id)
+                } label: {
+                    HStack(spacing: Theme.Spacing.m) {
+                        RemoteImage(url: user.avatarURL, maxPixel: 120, showsProgress: false)
+                            .frame(width: 44, height: 44)
+                            .clipShape(Circle())
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(user.nickname)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.Color.primaryText)
+                            if !user.desc.isEmpty {
+                                Text(user.desc)
+                                    .font(Theme.Typography.meta)
+                                    .foregroundStyle(Theme.Color.secondaryText)
+                                    .lineLimit(2)
+                            }
+                            HStack(spacing: Theme.Spacing.m) {
+                                if user.fans > 0 {
+                                    Text("粉丝 \(NoteCard.likeText(user.fans))")
+                                }
+                                if !user.redId.isEmpty {
+                                    Text("小红书号 \(user.redId)")
+                                }
+                            }
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(Theme.Color.secondaryText)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        if user.isFollowed {
+                            Text("已关注")
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(Theme.Color.secondaryText)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var topicSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text("相关话题")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Color.primaryText)
+
+            FlowRow(spacing: Theme.Spacing.s) {
+                ForEach(model.topics) { topic in
+                    NavigationLink(value: DetailRoute.tag(topic.name)) {
+                        HStack(spacing: 4) {
+                            Text("#\(topic.name)")
+                                .font(Theme.Typography.meta)
+                            if topic.noteCount > 1 {
+                                Text("\(topic.noteCount)")
+                                    .font(Theme.Typography.meta)
+                                    .foregroundStyle(Theme.Color.secondaryText)
+                            }
+                        }
+                        .foregroundStyle(Theme.Color.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Theme.Color.surface, in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var notesSection: some View {
+        WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
+            ForEach(model.notes) { note in
+                NavigationLink(value: DetailRoute.note(note)) {
+                    NoteCard(note: note)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
