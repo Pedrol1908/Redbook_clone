@@ -102,7 +102,7 @@ struct NoteDetailView: View {
                 .foregroundStyle(Theme.Color.primaryText)
 
             HStack(spacing: Theme.Spacing.s) {
-                RemoteImage(url: model.detail?.author.avatarURL ?? note.authorAvatarURL, maxPixel: 80)
+                RemoteImage(url: model.detail?.author.avatarURL ?? note.authorAvatarURL, maxPixel: 96, showsProgress: false)
                     .frame(width: 24, height: 24)
                     .clipShape(Circle())
                 Text(model.detail?.author.name ?? note.authorName)

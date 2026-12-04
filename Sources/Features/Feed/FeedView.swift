@@ -4,6 +4,7 @@ struct FeedView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = FeedViewModel()
+    @State private var showLogin = false
 
     /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
     private var columns: Int { sizeClass == .regular ? 3 : 2 }
@@ -36,8 +37,11 @@ struct FeedView: View {
             .task {
                 await model.load(repository: environment.repository)
             }
-            .onChange(of: environment.settings.useWebSource) { _, _ in
+            .onChange(of: environment.dataSourceVersion) { _, _ in
                 Task { await model.load(repository: environment.repository, force: true) }
+            }
+            .sheet(isPresented: $showLogin) {
+                LoginView()
             }
             .overlay(alignment: .top) {
                 if model.isLoading && !model.notes.isEmpty {
@@ -99,6 +103,11 @@ struct FeedView: View {
                     Task { await model.load(repository: environment.repository, force: true) }
                 }
                 .buttonStyle(.borderedProminent)
+
+                if environment.settings.useWebSource && environment.account?.isLoggedIn != true {
+                    Button("登录小红书") { showLogin = true }
+                        .buttonStyle(.bordered)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 80)

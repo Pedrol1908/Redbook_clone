@@ -5,6 +5,8 @@ struct RemoteImage: View {
     let url: URL?
     var maxPixel: CGFloat = 900
     var contentMode: ContentMode = .fill
+    /// 小尺寸头像不需要转圈
+    var showsProgress: Bool = true
 
     @State private var image: UIImage?
     @State private var failed = false
@@ -21,7 +23,11 @@ struct RemoteImage: View {
                     .overlay(Image(systemName: "photo").foregroundStyle(Theme.Color.secondaryText))
             } else {
                 Theme.Color.surface
-                    .overlay(ProgressView().controlSize(.small))
+                    .overlay {
+                        if showsProgress {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
             }
         }
         .task(id: url) {

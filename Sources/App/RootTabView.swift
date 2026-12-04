@@ -6,6 +6,7 @@ struct RootTabView: View {
     }
 
     @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var env = environment
@@ -40,6 +41,14 @@ struct RootTabView: View {
                 .frame(width: 1, height: 1)
                 .opacity(0.01)
                 .allowsHitTesting(false)
+        }
+        .task {
+            await environment.bootstrap()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 退到后台时把 cookie 快照进钥匙串：会话 cookie 被换新了也不会丢
+            guard phase != .active else { return }
+            Task { await environment.webBridge.snapshotCookies() }
         }
     }
 }

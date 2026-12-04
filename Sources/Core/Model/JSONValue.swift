@@ -70,8 +70,8 @@ enum JSONValue: Decodable {
 
     var urlValue: URL? {
         guard let s = stringValue, !s.isEmpty else { return nil }
-        if s.hasPrefix("//") { return URL(string: "https:" + s) }
-        return URL(string: s)
+        // 官方 CDN 的图片地址会带 `|`（imageMogr2），直接 URL(string:) 可能返回 nil
+        return URL(xhsSafe: s)
     }
 }
 

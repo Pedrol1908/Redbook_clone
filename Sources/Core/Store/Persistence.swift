@@ -8,6 +8,7 @@ final class CachedNote {
     var title: String
     var authorName: String
     var coverURLString: String?
+    var authorAvatarURLString: String?
     var aspectRatio: Double
     var likeCount: Int
     var isVideo: Bool
@@ -18,6 +19,7 @@ final class CachedNote {
         title = note.title
         authorName = note.authorName
         coverURLString = note.coverURL?.absoluteString
+        authorAvatarURLString = note.authorAvatarURL?.absoluteString
         aspectRatio = Double(note.aspectRatio)
         likeCount = note.likeCount
         isVideo = note.isVideo
@@ -29,7 +31,7 @@ final class CachedNote {
             id: id,
             title: title,
             authorName: authorName,
-            authorAvatarURL: nil,
+            authorAvatarURL: authorAvatarURLString.flatMap { URL(xhsSafe: $0) },
             coverURL: coverURLString.flatMap(URL.init(string:)),
             aspectRatio: CGFloat(aspectRatio),
             likeCount: likeCount,

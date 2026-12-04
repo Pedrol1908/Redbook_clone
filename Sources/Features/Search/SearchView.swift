@@ -58,6 +58,11 @@ struct SearchView: View {
                     await model.updateSuggestions(bridge: environment.webBridge, keyword: keyword)
                 }
             }
+            .onChange(of: environment.dataSourceVersion) { _, _ in
+                let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else { return }
+                Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+            }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: DetailRoute.self) { route in

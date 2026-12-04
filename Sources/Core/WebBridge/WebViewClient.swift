@@ -1,11 +1,9 @@
 import Foundation
 
 /// 官方网页数据源：让常驻的隐藏 WKWebView 加载官方页面，页面自己带签名拉数据，
-/// 我们读它的 __INITIAL_STATE__，再映射成现有的 Note / NoteDetail / Comment。
+/// 我们读它的 __INITIAL_STATE__（状态没跟上时退回读渲染好的 DOM），再映射成现有的 Note / NoteDetail / Comment。
 final class WebViewClient: XHSAPI {
     private let bridge: XHSWebBridge
-    /// noteId -> xsec_token（详情页 URL 需要）
-    private var tokens: [String: String] = [:]
 
     init(bridge: XHSWebBridge) {
         self.bridge = bridge
@@ -15,7 +13,7 @@ final class WebViewClient: XHSAPI {
         let useFeed = keyword.isEmpty || keyword == "推荐"
         let url: String
         if useFeed {
-            url = "https://www.xiaohongshu.com/explore"
+            url = XHSWebBridge.defaultExploreURL
         } else {
             let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
             url = "https://www.xiaohongshu.com/search_result?keyword=\(encoded)"
@@ -24,21 +22,21 @@ final class WebViewClient: XHSAPI {
             throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
         }
         var raw = useFeed ? await bridge.readFeedCards() : await bridge.readSearchCards()
-        var notes = try mapNotes(from: raw)
+        var notes = Self.notes(fromCards: raw)
         if notes.isEmpty {
             // 状态对象不一定随 Vue 页面更新；直接读已经渲染的 note-item。
             raw = await bridge.readDOMCards()
-            notes = try mapNotes(from: raw)
+            notes = Self.notes(fromCards: raw)
         }
         guard !notes.isEmpty else {
-            throw APIError.decoding("页面已就绪但状态与 DOM 都没读到笔记，请查看调试页的 DOM 计数")
+            throw APIError.decoding("页面已就绪但状态与 DOM 都没读到笔记，请到设置 → 网页数据源探针 → DOM计数 看看选择器是否命中")
         }
         return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
         var url = "https://www.xiaohongshu.com/explore/\(id)"
-        if let token = tokens[id], !token.isEmpty {
+        if let token = NoteTokenStore.shared.token(for: id), !token.isEmpty {
             url += "?xsec_token=\(token)&xsec_source=pc_feed"
         }
         guard await bridge.loadPage(url) else {
@@ -47,7 +45,7 @@ final class WebViewClient: XHSAPI {
         let raw = await bridge.readNoteDetailJSON()
         let json = try decode(raw)
         guard let detail = NoteDetail(json: json) else {
-            throw APIError.decoding("详情解析失败：" + raw.prefix(200))
+            throw APIError.decoding("详情解析失败：\(raw.prefix(200))")
         }
         return detail
     }
@@ -65,14 +63,17 @@ final class WebViewClient: XHSAPI {
         CommentPage(comments: [], cursor: nil, hasMore: false)
     }
 
-    private func mapNotes(from raw: String) throws -> [Note] {
-        let json = try decode(raw)
-        let items = json.arrayValue ?? []
+    /// 把桥读到的卡片数组（状态或 DOM）映射成 Note，并登记 xsec_token。
+    /// 「我」页的主页笔记也走这里。
+    static func notes(fromCards raw: String) -> [Note] {
+        guard let data = raw.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let items = json.arrayValue else { return [] }
         var notes: [Note] = []
         for item in items {
             if let id = item.first("id")?.stringValue ?? item.first("noteId")?.stringValue,
                let token = item.first("xsecToken")?.stringValue, !token.isEmpty {
-                tokens[id] = token
+                NoteTokenStore.shared.set(token, for: id)
             }
             let card = item.first("noteCard") ?? item
             if let note = Note(json: card) { notes.append(note) }
@@ -87,7 +88,7 @@ final class WebViewClient: XHSAPI {
         do {
             return try JSONDecoder().decode(JSONValue.self, from: data)
         } catch {
-            throw APIError.decoding("JSON 解析失败：" + raw.prefix(200))
+            throw APIError.decoding("JSON 解析失败：\(raw.prefix(200))")
         }
     }
 }

@@ -30,6 +30,15 @@ struct WebSourceView: View {
                     .disabled(bridge.isBusy)
 
                     HStack(spacing: 6) {
+                        Button("账号") { Task { _ = await bridge.readAccountRaw() } }
+                        Button("存Cookie") { Task { await bridge.snapshotCookies() } }
+                        Button("恢复Cookie") { Task { await bridge.restoreCookiesIfNeeded() } }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.system(size: 12))
+                    .disabled(bridge.isBusy)
+
+                    HStack(spacing: 6) {
                         Button("首页状态") {
                             Task {
                                 _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")

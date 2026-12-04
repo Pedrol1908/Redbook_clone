@@ -55,7 +55,7 @@ struct LoginView: View {
                 .presentationDetents([.height(220)])
         }
         .task {
-            await refreshAccount()
+            await syncAccount()
         }
         .onChange(of: step) { _, newValue in
             if newValue == .web {
@@ -94,10 +94,7 @@ struct LoginView: View {
                     .padding(.top, 10)
 
                 Button {
-                    environment.settings.useWebSource = true
-                    environment.reloadDataSource()
-                    environment.selectedTab = .feed
-                    dismiss()
+                    Task { await finishLogin() }
                 } label: {
                     Text("登录此账号")
                         .font(.system(size: 16, weight: .semibold))
@@ -338,7 +335,7 @@ struct LoginView: View {
             Button {
                 Task {
                     if await model.login(bridge: bridge) {
-                        await refreshAccount()
+                        await syncAccount()
                         step = .account
                     }
                 }
@@ -484,7 +481,7 @@ struct LoginView: View {
                 Button("我已扫码") {
                     Task {
                         if await model.pollQr(bridge: bridge) {
-                            await refreshAccount()
+                            await syncAccount()
                             step = .account
                         }
                     }
@@ -526,15 +523,7 @@ struct LoginView: View {
                 }
                 .font(.system(size: 15))
                 Button("完成") {
-                    Task {
-                        await refreshAccount()
-                        if isLoggedIn {
-                            environment.settings.useWebSource = true
-                            environment.reloadDataSource()
-                            environment.selectedTab = .feed
-                        }
-                        dismiss()
-                    }
+                    Task { await finishLogin() }
                 }
                 .font(.system(size: 15))
             }
@@ -546,32 +535,35 @@ struct LoginView: View {
 
     // MARK: - 账号状态
 
-    private func refreshAccount() async {
-        if await readAccountState() { return }
-        // 登录完状态可能还没进页面，重新加载一次再读
-        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
-        _ = await readAccountState()
+    /// 打开登录页时：先吃环境里已有的账号快照，没有再去网页里读一次。
+    private func syncAccount() async {
+        if let account = environment.account, account.isLoggedIn {
+            apply(account)
+            return
+        }
+        await environment.refreshAccount(reloadPage: false)
+        if let account = environment.account, account.isLoggedIn {
+            apply(account)
+        } else {
+            isLoggedIn = false
+            model.errorText = "未检测到登录态，请点「打开官方登录页」完成登录后再回来"
+        }
     }
 
-    private func readAccountState() async -> Bool {
-        let raw = await bridge.checkLoginRaw()
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            isLoggedIn = false
-            return false
-        }
-        nickname = (obj["nickname"] as? String) ?? ""
-        if let avatar = obj["avatar"] as? String, !avatar.isEmpty {
-            avatarURL = URL(string: avatar)
-        }
-        isLoggedIn = (obj["loggedIn"] as? Bool) ?? false
-        if !isLoggedIn {
-            let keys = (obj["userKeys"] as? [String])?.joined(separator: ",") ?? ""
-            model.errorText = "未检测到登录态（userKeys: \(keys)）"
-        } else {
-            model.errorText = nil
-        }
-        return isLoggedIn
+    private func apply(_ account: XHSAccount) {
+        isLoggedIn = true
+        nickname = account.nickname
+        avatarURL = account.avatarURL
+        model.errorText = nil
+    }
+
+    /// 登录收尾：切数据源 + 存 cookie + 回首页。
+    /// 弹窗拆掉之后隐藏 WebView 才重新接管桥，所以晚一点再让列表刷新一次。
+    private func finishLogin() async {
+        await environment.completeLogin()
+        dismiss()
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        environment.reloadDataSource()
     }
 
     private var brandRed: Color { Color(red: 1.0, green: 0.14, blue: 0.26) }

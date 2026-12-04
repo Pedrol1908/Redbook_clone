@@ -49,6 +49,7 @@ final class NoteRepository {
             if let row = existing?.first {
                 row.title = note.title
                 row.likeCount = note.likeCount
+                row.authorAvatarURLString = note.authorAvatarURL?.absoluteString
                 row.cachedAt = Date()
             } else {
                 context.insert(CachedNote(note: note))

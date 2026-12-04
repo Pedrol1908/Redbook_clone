@@ -1,66 +1,269 @@
 import SwiftUI
 
+/// 「我」：展示当前登录账号的细节（头像、昵称、小红书号、简介、关注/粉丝、主页笔记）。
+/// 数据源开关、登录、调试探针全部在设置页（右上角齿轮）。
 struct ProfileView: View {
     @Environment(AppEnvironment.self) private var environment
-    @State private var showWebSource = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     @State private var showLogin = false
+    @State private var isLoadingNotes = false
+    @State private var myNotes: [Note] = []
+    @State private var notesError: String?
+
+    private var columns: Int { sizeClass == .regular ? 3 : 2 }
+    private var account: XHSAccount? { environment.account }
+    private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
 
     var body: some View {
-        @Bindable var settings = environment.settings
-
         NavigationStack {
-            List {
-                Section("数据源") {
-                    Toggle("使用官方网页数据源", isOn: $settings.useWebSource)
-                        .onChange(of: settings.useWebSource) { _, _ in
-                            environment.reloadDataSource()
-                        }
-                    Toggle("使用本地样例数据", isOn: $settings.useFixtures)
-                        .onChange(of: settings.useFixtures) { _, _ in
-                            environment.reloadDataSource()
-                        }
-                    LabeledContent("中转服务", value: settings.relayBaseURL.host() ?? "-")
-                    Text("JustOneAPI Token 只放在中转服务里，客户端不持有。详见 Tools/relay-worker.js")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.l) {
+                    if isLoggedIn, let account {
+                        header(account)
+                        stats(account)
+                        if !account.desc.isEmpty { descBlock(account) }
+                        infoSection(account)
+                        notesSection
+                    } else {
+                        guestBlock
+                    }
                 }
-
-                Section("小红书账号") {
-                    Button("登录小红书") { showLogin = true }
-                    Text("手机号验证码登录或小红书 App 扫码登录；登录后借官方网页的登录态与签名取数据。")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                    Button("调试：网页数据源探针") { showWebSource = true }
-                        .font(Theme.Typography.meta)
-                }
-
-                Section("外观") {
-                    Toggle("关闭玻璃效果", isOn: $settings.prefersReducedGlass)
-                    Text("玻璃只用于导航层与浮层；开启后会退回不透明 Material。")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
-
-                Section("关于") {
-                    LabeledContent("版本", value: "0.1.0 (M4)")
-                    LabeledContent("接口来源", value: "JustOneAPI 只读四接口")
-                    LabeledContent("设计规范", value: "iOS 26 Liquid Glass")
-                }
-
-                Section("本版本范围") {
-                    Text("只读浏览：搜索 / 笔记详情 / 评论。发布、私信、点赞需要登录态，不在当前版本。")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
+                .padding(.horizontal, Theme.Spacing.m)
+                .padding(.top, Theme.Spacing.s)
+                .padding(.bottom, Theme.Spacing.xl)
             }
+            .background(Theme.Color.background)
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showWebSource) {
-                WebSourceView()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("设置")
+                }
             }
-            .sheet(isPresented: $showLogin) {
-                LoginView()
+            .navigationDestination(for: DetailRoute.self) { route in
+                switch route {
+                case .note(let note):
+                    NoteDetailView(note: note)
+                case .tag(let tag):
+                    TagResultsView(keyword: tag)
+                }
+            }
+            .refreshable {
+                await environment.refreshAccount(reloadPage: true)
+                await loadMyNotes()
+            }
+            .task {
+                if environment.account == nil {
+                    await environment.refreshAccount(reloadPage: false)
+                }
+                await loadMyNotes()
+            }
+            .sheet(isPresented: $showLogin) { LoginView() }
+        }
+    }
+
+    // MARK: - 账号头
+
+    private func header(_ account: XHSAccount) -> some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.m) {
+            if let avatar = account.avatarURL {
+                RemoteImage(url: avatar, maxPixel: 240, showsProgress: false)
+                    .frame(width: 72, height: 72)
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(Theme.Color.surface)
+                    .frame(width: 72, height: 72)
+                    .overlay {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(Theme.Color.secondaryText)
+                    }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(account.nickname.isEmpty ? "小红书用户" : account.nickname)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Theme.Color.primaryText)
+
+                if !account.redId.isEmpty {
+                    Text("小红书号：\(account.redId)")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+                if !account.ipLocation.isEmpty {
+                    Text("IP属地：\(account.ipLocation)")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+                if !account.location.isEmpty {
+                    Text("所在地：\(account.location)")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func stats(_ account: XHSAccount) -> some View {
+        HStack(spacing: 0) {
+            statCell("关注", account.follows)
+            Divider().frame(height: 28)
+            statCell("粉丝", account.fans)
+            Divider().frame(height: 28)
+            statCell("获赞与收藏", account.interaction)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Theme.Spacing.m)
+        .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+    }
+
+    private func statCell(_ title: String, _ value: Int) -> some View {
+        VStack(spacing: 4) {
+            Text(value > 0 ? NoteCard.likeText(value) : "—")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.Color.primaryText)
+            Text(title)
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func descBlock(_ account: XHSAccount) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("简介")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+            Text(account.desc)
+                .font(Theme.Typography.body)
+                .foregroundStyle(Theme.Color.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Spacing.m)
+        .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+    }
+
+    private func infoSection(_ account: XHSAccount) -> some View {
+        VStack(spacing: 0) {
+            infoRow("用户 ID", account.userId.isEmpty ? "—" : account.userId)
+            Divider()
+            infoRow("数据源", environment.settings.useWebSource ? "官方网页" : (environment.settings.useFixtures ? "本地样例" : "中转服务"))
+            Divider()
+            infoRow("登录态", "已登录（cookie 存钥匙串）")
+        }
+        .padding(.horizontal, Theme.Spacing.m)
+        .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack(spacing: Theme.Spacing.m) {
+            Text(title)
+                .font(Theme.Typography.body)
+                .foregroundStyle(Theme.Color.primaryText)
+            Spacer(minLength: 0)
+            Text(value)
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - 我的笔记
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack {
+                Text("我的笔记")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.Color.primaryText)
+                Spacer()
+                if isLoadingNotes {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            if let notesError {
+                Text(notesError)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            } else if myNotes.isEmpty && !isLoadingNotes {
+                Text("主页没有读到公开笔记（可能仅自己可见，或页面结构与首页不同）")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            } else {
+                WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
+                    ForEach(myNotes) { note in
+                        NavigationLink(value: DetailRoute.note(note)) {
+                            NoteCard(note: note)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
+    }
+
+    private func loadMyNotes() async {
+        guard let account, account.isLoggedIn, !account.userId.isEmpty else {
+            myNotes = []
+            notesError = nil
+            return
+        }
+        isLoadingNotes = true
+        notesError = nil
+        let raw = await environment.webBridge.readProfileNotes(userId: account.userId)
+        let notes = WebViewClient.notes(fromCards: raw)
+        myNotes = notes
+        if notes.isEmpty {
+            notesError = nil
+        }
+        isLoadingNotes = false
+    }
+
+    // MARK: - 未登录
+
+    private var guestBlock: some View {
+        VStack(spacing: Theme.Spacing.m) {
+            Circle()
+                .fill(Theme.Color.surface)
+                .frame(width: 72, height: 72)
+                .overlay {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+
+            Text("未登录")
+                .font(Theme.Typography.title)
+
+            Text("登录后这里显示账号头像、昵称、小红书号、简介、关注与粉丝，以及你主页的笔记。")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+                .multilineTextAlignment(.center)
+
+            Button("登录小红书") { showLogin = true }
+                .buttonStyle(.borderedProminent)
+
+            NavigationLink {
+                SettingsView()
+            } label: {
+                Text("打开设置")
+                    .font(Theme.Typography.meta)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 40)
     }
 }

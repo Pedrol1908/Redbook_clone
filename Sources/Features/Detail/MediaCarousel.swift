@@ -2,14 +2,19 @@ import Photos
 import SwiftUI
 import UIKit
 
-/// 详情页顶部图集：分页 TabView + 页码指示。
+/// 详情页顶部图集：横向分页 ScrollView + 页码指示。
 /// 单张图支持双指缩放、双击放大、长按保存到相册（保存前先申请相册权限）。
+///
+/// 分页故意不用 TabView(.page)：它的内部滚动视图会吃掉左边缘手势，
+/// 详情页就左滑不回去了；换成 ScrollView + scrollTargetBehavior(.paging) 后，
+/// 停在第一张时系统左滑返回可以正常触发。
 struct MediaCarousel: View {
     let images: [URL]
     let fallback: URL?
     var aspectRatio: CGFloat = 0.75
 
-    @State private var index = 0
+    @State private var currentID: Int?
+    @State private var isZoomed = false
     @State private var toastText: String?
 
     private var items: [URL] {
@@ -18,26 +23,30 @@ struct MediaCarousel: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            TabView(selection: $index) {
-                ForEach(Array(items.enumerated()), id: \.offset) { pair in
-                    ZoomableImage(url: pair.element) { saved in
-                        withAnimation { toastText = saved ? "已保存到相册" : "未获得相册权限" }
-                        Task {
-                            try? await Task.sleep(nanoseconds: 1_600_000_000)
-                            withAnimation { toastText = nil }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { pair in
+                        ZoomableImage(url: pair.element, isZoomed: $isZoomed) { saved in
+                            withAnimation { toastText = saved ? "已保存到相册" : "未获得相册权限" }
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                                withAnimation { toastText = nil }
+                            }
                         }
+                        .containerRelativeFrame(.horizontal)
+                        .aspectRatio(aspectRatio, contentMode: .fit)
+                        .clipped()
+                        .id(pair.offset)
                     }
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .tag(pair.offset)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .aspectRatio(aspectRatio, contentMode: .fit)
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $currentID)
+            .scrollDisabled(isZoomed)
             .background(Theme.Color.surface)
 
             if items.count > 1 {
-                Text("\(index + 1)/\(items.count)")
+                Text("\((currentID ?? 0) + 1)/\(items.count)")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -45,6 +54,9 @@ struct MediaCarousel: View {
                     .background(.black.opacity(0.35), in: Capsule())
                     .padding(.bottom, Theme.Spacing.m)
             }
+        }
+        .onAppear {
+            if currentID == nil { currentID = 0 }
         }
         .overlay(alignment: .top) {
             if let toastText {
@@ -63,6 +75,8 @@ struct MediaCarousel: View {
 /// 单张图片：双指缩放、双击放大、长按保存
 struct ZoomableImage: View {
     let url: URL?
+    /// 是否处于放大状态：外层分页据此关掉横向滚动，避免和拖拽手势打架
+    @Binding var isZoomed: Bool
     /// 保存回调：true = 已保存，false = 没权限或失败
     var onSaved: (Bool) -> Void = { _ in }
 
@@ -72,9 +86,7 @@ struct ZoomableImage: View {
     @State private var lastOffset: CGSize = .zero
 
     var body: some View {
-        RemoteImage(url: url, maxPixel: 1400)
-            .scaleEffect(scale)
-            .offset(offset)
+        content
             .gesture(
                 MagnificationGesture()
                     .onChanged { value in
@@ -90,19 +102,6 @@ struct ZoomableImage: View {
                             }
                             lastScale = 1
                         }
-                    }
-            )
-            .simultaneousGesture(
-                DragGesture()
-                    .onChanged { value in
-                        guard scale > 1 else { return }
-                        offset = CGSize(
-                            width: lastOffset.width + value.translation.width,
-                            height: lastOffset.height + value.translation.height
-                        )
-                    }
-                    .onEnded { _ in
-                        lastOffset = offset
                     }
             )
             .onTapGesture(count: 2) {
@@ -121,6 +120,34 @@ struct ZoomableImage: View {
             .onLongPressGesture(minimumDuration: 0.6) {
                 save()
             }
+            .onChange(of: scale) { _, newValue in
+                isZoomed = newValue > 1
+            }
+    }
+
+    /// 只有放大之后才挂拖拽手势：scale == 1 时不拦截左边缘的返回手势。
+    @ViewBuilder
+    private var content: some View {
+        let base = RemoteImage(url: url, maxPixel: 1400)
+            .scaleEffect(scale)
+            .offset(offset)
+
+        if scale > 1 {
+            base.gesture(
+                DragGesture()
+                    .onChanged { value in
+                        offset = CGSize(
+                            width: lastOffset.width + value.translation.width,
+                            height: lastOffset.height + value.translation.height
+                        )
+                    }
+                    .onEnded { _ in
+                        lastOffset = offset
+                    }
+            )
+        } else {
+            base
+        }
     }
 
     private func save() {

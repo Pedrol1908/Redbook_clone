@@ -28,10 +28,17 @@ struct NoteCard: View {
                 .multilineTextAlignment(.leading)
                 .padding(.top, 6)
 
-            HStack(spacing: 4) {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.Color.secondaryText)
+            HStack(spacing: 6) {
+                if let avatar = note.authorAvatarURL {
+                    RemoteImage(url: avatar, maxPixel: 96, showsProgress: false)
+                        .frame(width: 20, height: 20)
+                        .clipShape(Circle())
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .frame(width: 20, height: 20)
+                }
                 Text(note.authorName)
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)

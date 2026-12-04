@@ -10,9 +10,12 @@ import WebKit
 /// - 脚本跑在 .page 内容世界；
 /// - 必须用桌面 UA：手机 UA 下网页版不给登录入口；
 /// - 不改写页面原型；
-/// - 多个 WebViewHost 可以同时挂载（根视图常驻一个、弹窗里一个），桥取最近挂载的那个。
+/// - 多个 WebViewHost 可以同时挂载（根视图常驻一个、弹窗里一个），桥取最近挂载的那个；
+/// - 登录态：官方会话 cookie 有一部分是「会话 cookie」，进程退出就丢，
+///   所以快照进钥匙串（CookieVault）、启动时再塞回 WKWebsiteDataStore。
 @Observable
 final class XHSWebBridge: NSObject {
+    static let defaultExploreURL = "https://www.xiaohongshu.com/explore"
     /// 桌面 UA：手机 UA 下小红书网页版只提示下载 App，没有登录入口
     static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
@@ -28,6 +31,11 @@ final class XHSWebBridge: NSObject {
     private(set) var isBusy = false
     var lastResult: String = ""
     var kernelText: String = "未挂载"
+
+    /// cookie 是否已经从钥匙串恢复过；没恢复之前不发起页面加载，否则第一页就是未登录态。
+    private var cookiesRestored = false
+    private var restoreTask: Task<Void, Never>?
+    private var pendingURLString: String?
 
     func attach(_ webView: WKWebView) {
         boxes.removeAll { $0.value == nil || $0.value === webView }
@@ -50,11 +58,87 @@ final class XHSWebBridge: NSObject {
         }
     }
 
-    func load(_ urlString: String = "https://www.xiaohongshu.com/explore") {
+    func load(_ urlString: String = XHSWebBridge.defaultExploreURL) {
         guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
         kernelText = "加载中…"
-        webView.load(URLRequest(url: url))
+        if cookiesRestored {
+            webView.load(URLRequest(url: url))
+            return
+        }
+        // cookie 还没恢复：先记下要去的地址，恢复完再加载
+        pendingURLString = urlString
+        guard restoreTask == nil else { return }
+        restoreTask = Task { [weak self] in
+            guard let self else { return }
+            await self.restoreCookiesIfNeeded()
+            self.restoreTask = nil
+            self.resumePendingLoad()
+        }
+    }
+
+    private func resumePendingLoad() {
+        guard let pending = pendingURLString else { return }
+        pendingURLString = nil
+        load(pending)
+    }
+
+    // MARK: - 登录态持久化（钥匙串 ↔ WKWebsiteDataStore）
+
+    /// 启动时把钥匙串里的 cookie 塞回 WKWebView；已经存在的同名同域 cookie 不覆盖。
+    func restoreCookiesIfNeeded() async {
+        guard !cookiesRestored else { return }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let existing = await Self.allCookies(in: store)
+        var known = Set<String>()
+        for cookie in existing { known.insert("\(cookie.domain)|\(cookie.name)") }
+        var restored = 0
+        for cookie in CookieVault.load() where !known.contains("\(cookie.domain)|\(cookie.name)") {
+            await Self.setCookie(cookie, in: store)
+            restored += 1
+        }
+        cookiesRestored = true
+        if restored > 0 { lastResult = "已从钥匙串恢复 \(restored) 个 cookie" }
+    }
+
+    /// 把当前 WKWebView 里的 xiaohongshu.com cookie 快照进钥匙串。
+    func snapshotCookies() async {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies = await Self.allCookies(in: store)
+        let mine = cookies.filter { $0.domain.contains("xiaohongshu.com") }
+        guard !mine.isEmpty else { return }
+        CookieVault.save(mine)
+        lastResult = "cookie 快照已写入钥匙串（\(mine.count) 个）"
+    }
+
+    /// 退出登录：清钥匙串 + 清 WKWebView 的 cookie / localStorage / IndexedDB。
+    func logout() async {
+        CookieVault.clear()
+        let store = WKWebsiteDataStore.default()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+                continuation.resume()
+            }
+        }
+        cookiesRestored = true
+        lastResult = "已清空站点数据与钥匙串 cookie"
+        load(Self.defaultExploreURL)
+    }
+
+    private static func allCookies(in store: WKHTTPCookieStore) async -> [HTTPCookie] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
+            store.getAllCookies { cookies in
+                continuation.resume(returning: cookies)
+            }
+        }
+    }
+
+    private static func setCookie(_ cookie: HTTPCookie, in store: WKHTTPCookieStore) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            store.setCookie(cookie) { _ in
+                continuation.resume()
+            }
+        }
     }
 
     // MARK: - 在页面上下文执行 JS
@@ -97,7 +181,21 @@ final class XHSWebBridge: NSObject {
     });
     """
 
+    /// 等隐藏 WebView 挂载（启动时桥比视图先跑）
+    func waitUntilMounted(timeout: TimeInterval = 6) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if webView != nil { return true }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        return webView != nil
+    }
+
     func waitUntilReady(timeout: TimeInterval = 25) async -> Bool {
+        guard webView != nil else {
+            kernelText = "未挂载"
+            return false
+        }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let raw = await run(Self.probeJS, timeout: 5)
@@ -120,13 +218,15 @@ final class XHSWebBridge: NSObject {
         return false
     }
 
-    /// 加载指定页面并等它就绪
+    /// 加载指定页面并等它就绪；就绪后顺手把 cookie 快照进钥匙串（会话 cookie 会被换新）。
     func loadPage(_ urlString: String) async -> Bool {
         load(urlString)
-        return await waitUntilReady(timeout: 30)
+        let ready = await waitUntilReady(timeout: 30)
+        if ready { await snapshotCookies() }
+        return ready
     }
 
-    // MARK: - 读页面状态（官方页面自己带签名拉数据）
+    // MARK: - 账号与登录态
 
     /// 登录态：站点用户状态 + cookie 键名诊断（web_session 是 HttpOnly，看不到值）
     func checkLoginRaw() async -> String {
@@ -156,6 +256,64 @@ final class XHSWebBridge: NSObject {
         _ = await checkLoginRaw()
     }
 
+    /// 当前登录账号（供「我」页与启动恢复用）。
+    /// 返回 { href, loggedIn, info, userKeys }；info 是解包后的用户对象。
+    func readAccountRaw() async -> String {
+        _ = await waitUntilReady(timeout: 12)
+        return await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const user = s.user || {};
+        function unwrap(v) {
+          if (v && typeof v === 'object' && 'value' in v) { return v.value; }
+          return v;
+        }
+        const info = unwrap(user.userInfo) || unwrap(user.user) || unwrap(user.me) || unwrap(user.profile) || {};
+        const flag = unwrap(user.loggedIn) ?? unwrap(user.isLogin) ?? unwrap(user.loginStatus);
+        const loggedIn = !!(info && (info.nickname || info.nickName || info.userId || info.id)) || !!flag;
+        return JSON.stringify({
+          href: location.href,
+          loggedIn: loggedIn,
+          info: (info && typeof info === 'object') ? info : {},
+          userKeys: Object.keys(user).slice(0, 30)
+        });
+        """)
+    }
+
+    /// 打开自己的主页读更全的账号字段（关注 / 粉丝 / 获赞与收藏 / 简介）。
+    func readProfileRaw(userId: String) async -> String? {
+        guard !userId.isEmpty else { return nil }
+        guard await loadPage("https://www.xiaohongshu.com/user/profile/\(userId)") else { return nil }
+        return await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const user = s.user || {};
+        function unwrap(v) {
+          if (v && typeof v === 'object' && 'value' in v) { return v.value; }
+          return v;
+        }
+        const page = unwrap(user.userPageData) || unwrap(user.userPageDataBase) || {};
+        const info = unwrap(user.userInfo) || {};
+        const merged = {};
+        for (const src of [info, page]) {
+          if (src && typeof src === 'object') {
+            for (const k of Object.keys(src)) {
+              const v = src[k];
+              if (v !== undefined && v !== null && v !== '') { merged[k] = v; }
+            }
+          }
+        }
+        return JSON.stringify({ href: location.href, loggedIn: true, info: merged });
+        """)
+    }
+
+    /// 主页上已渲染的笔记卡片（复用首页的 note-item 结构）
+    func readProfileNotes(userId: String) async -> String {
+        guard !userId.isEmpty else { return "[]" }
+        guard await loadPage("https://www.xiaohongshu.com/user/profile/\(userId)") else { return "[]" }
+        return await readDOMCards(timeoutMs: 12000)
+    }
+
+    // MARK: - 读页面状态（官方页面自己带签名拉数据）
+
     /// 首页 feed 卡片数组（原始 JSON）
     func readFeedCards(timeoutMs: Int = 15000) async -> String {
         await perform(cardsJS(path: "feed", timeoutMs: timeoutMs))
@@ -167,7 +325,8 @@ final class XHSWebBridge: NSObject {
     }
 
     /// DOM 兜底：官方状态对象没有更新时，直接读页面已经渲染的卡片。
-    /// 官方组件结构：section.note-item[data-note-id]，a.title、.cover img、.author-wrapper .name。
+    /// 官方组件结构：section.note-item[data-note-id]，a.title、.cover img、
+    /// .author-wrapper .name、.author-wrapper img.author-avatar、.like-wrapper .count。
     func readDOMCards(timeoutMs: Int = 15000) async -> String {
         await perform("""
         function parseCount(text) {
@@ -199,8 +358,19 @@ final class XHSWebBridge: NSObject {
             const cover = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
             const authorEl = sec.querySelector('.author-wrapper .name') || sec.querySelector('.author .name') || sec.querySelector('.name');
             const author = authorEl ? (authorEl.innerText || '').trim() : '';
-            const avatarEl = sec.querySelector('.author-wrapper img') || sec.querySelector('.author img');
-            const avatar = avatarEl ? (avatarEl.currentSrc || avatarEl.src || '') : '';
+            const avatarEl = sec.querySelector('.author-wrapper img.author-avatar')
+              || sec.querySelector('.author-wrapper .avatar-container img')
+              || sec.querySelector('.author-wrapper img')
+              || sec.querySelector('.author img');
+            const avatar = avatarEl ? (avatarEl.currentSrc || avatarEl.src || avatarEl.getAttribute('data-src') || '') : '';
+            const authorLink = sec.querySelector('.author-wrapper a.author[href]')
+              || sec.querySelector('.author-wrapper a[href*="/user/profile/"]');
+            let authorId = '';
+            try {
+              const authorHref = authorLink ? (authorLink.getAttribute('href') || '') : '';
+              const matched = /\/user\/profile\/([0-9a-zA-Z]+)/.exec(authorHref);
+              if (matched) { authorId = matched[1]; }
+            } catch (e) {}
             const likeEl = sec.querySelector('.like-wrapper .count, .like-container .count, .footer .count, .interact .count, .like .count');
             const likedCount = parseCount(likeEl ? likeEl.innerText : '');
             const dw = Number(sec.getAttribute('data-width')) || 0;
@@ -215,7 +385,7 @@ final class XHSWebBridge: NSObject {
                 noteId: id,
                 displayTitle: title,
                 type: isVideo ? 'video' : 'normal',
-                user: { nickname: author, avatar: avatar },
+                user: { nickname: author, avatar: avatar, userId: authorId },
                 cover: { urlDefault: cover, url: cover, width: width, height: height },
                 interactInfo: { likedCount: likedCount }
               }
