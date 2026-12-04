@@ -567,9 +567,9 @@ struct LoginView: View {
         isLoggedIn = (obj["loggedIn"] as? Bool) ?? false
         if !isLoggedIn {
             let keys = (obj["userKeys"] as? [String])?.joined(separator: ",") ?? ""
-            errorText = "未检测到登录态（userKeys: \(keys)）"
+            model.errorText = "未检测到登录态（userKeys: \(keys)）"
         } else {
-            errorText = nil
+            model.errorText = nil
         }
         return isLoggedIn
     }
