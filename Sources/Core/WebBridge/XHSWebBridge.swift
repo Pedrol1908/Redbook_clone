@@ -135,7 +135,8 @@ final class XHSWebBridge: NSObject {
 
     private static func setCookie(_ cookie: HTTPCookie, in store: WKHTTPCookieStore) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            store.setCookie(cookie) { _ in
+            // setCookie 的 completionHandler 不带参数（没有 error）
+            store.setCookie(cookie) {
                 continuation.resume()
             }
         }
