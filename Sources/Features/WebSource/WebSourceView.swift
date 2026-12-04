@@ -1,22 +1,14 @@
 import SwiftUI
 import WebKit
 
-/// 小红书网页数据源（验证版）：
-/// 上面的 WKWebView 用来登录小红书账号，下面的按钮验证能不能借页面的签名取到数据。
+/// 小红书网页数据源（调试页）：
+/// 上面的 WKWebView 用来登录小红书账号，下面的按钮读页面状态。
+/// 注意：原生直调接口需要站点签名（裸 fetch 会被网关拒绝 HTTP 500），所以这里不再提供直调探针。
 struct WebSourceView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
 
-    @State private var noteId = ""
-    @State private var xsecToken = ""
-
     private var bridge: XHSWebBridge { environment.webBridge }
-
-    private var shownResult: String {
-        let text = bridge.lastResult
-        if text.isEmpty { return "先在上面登录小红书账号，再点按钮测试。" }
-        return String(text.prefix(2000))
-    }
 
     var body: some View {
         NavigationStack {
@@ -27,28 +19,10 @@ struct WebSourceView: View {
                 Divider()
 
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        TextField("noteId", text: $noteId)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                        TextField("xsec_token（可选）", text: $xsecToken)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                    }
-
                     HStack(spacing: 6) {
                         Button("登录态") { Task { await bridge.checkLogin() } }
                         Button("页面状态") { Task { await bridge.readState() } }
-                        Button("首页") { Task { await bridge.testHomeFeed() } }
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.system(size: 12))
-                    .disabled(bridge.isBusy)
-
-                    HStack(spacing: 6) {
-                        Button("搜索") { Task { await bridge.testSearch() } }
-                        Button("详情") { Task { await bridge.testDetail(noteId: noteId, xsecToken: xsecToken) } }
-                        Button("评论") { Task { await bridge.testComments(noteId: noteId) } }
+                        Button("签名函数") { Task { await bridge.checkSigner() } }
                     }
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))
@@ -67,7 +41,6 @@ struct WebSourceView: View {
                                 await bridge.readSearchState()
                             }
                         }
-                        Button("签名函数") { Task { await bridge.checkSigner() } }
                     }
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))
@@ -76,7 +49,7 @@ struct WebSourceView: View {
                 .padding(8)
 
                 ScrollView {
-                    Text(shownResult)
+                    Text(bridge.lastResult.isEmpty ? "先在上面登录小红书账号，再点按钮测试。" : String(bridge.lastResult.prefix(2000)))
                         .font(.system(size: 11, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -93,9 +66,6 @@ struct WebSourceView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }
                 }
-            }
-            .onDisappear {
-                bridge.detach()
             }
         }
     }
