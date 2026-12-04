@@ -8,27 +8,46 @@ struct RootTabView: View {
     @State private var selection: Tab = .feed
     @Environment(AppEnvironment.self) private var environment
 
+    private var dockItems: [FloatingDock<Tab>.Item] {
+        [
+            .init(tab: .feed, title: "首页", systemImage: "house"),
+            .init(tab: .search, title: "搜索", systemImage: "magnifyingglass"),
+            .init(tab: .compose, title: "发布", systemImage: "plus.circle"),
+            .init(tab: .inbox, title: "消息", systemImage: "bubble.left"),
+            .init(tab: .profile, title: "我", systemImage: "person")
+        ]
+    }
+
     var body: some View {
         TabView(selection: $selection) {
             FeedView()
-                .tabItem { Label("首页", systemImage: "house") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(Tab.feed)
 
             SearchView()
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(Tab.search)
 
             PlaceholderView(title: "发布", systemImage: "plus.circle", note: "只读版本：第三方接口不支持发布，此处为后续预留")
-                .tabItem { Label("发布", systemImage: "plus.circle") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(Tab.compose)
 
             PlaceholderView(title: "消息", systemImage: "bubble.left", note: "只读版本：私信需要登录态，暂不接入")
-                .tabItem { Label("消息", systemImage: "bubble.left") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(Tab.inbox)
 
             ProfileView()
-                .tabItem { Label("我", systemImage: "person") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(Tab.profile)
+        }
+        .toolbar(.hidden, for: .tabBar)
+        // 系统 TabBar 隐藏后由悬浮 Dock 接管导航；内容会从 Dock 背后穿过，玻璃才有东西可透。
+        .overlay(alignment: .bottom) {
+            FloatingDock(selection: $selection, items: dockItems)
+                .frame(maxWidth: 520)
+                .padding(.horizontal, Theme.Spacing.l)
+                .padding(.bottom, Theme.Spacing.s)
+                .ignoresSafeArea(.keyboard, edges: .bottom)
         }
     }
 }

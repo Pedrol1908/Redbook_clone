@@ -24,6 +24,14 @@ enum Theme {
         static let panel: CGFloat = 20
     }
 
+    /// 底部悬浮 Dock 的尺寸约定：内容与浮层按 bottomInset 让位。
+    enum Dock {
+        /// Dock 胶囊本体高度
+        static let height: CGFloat = 64
+        /// 内容与浮层需要让出的底部空间（胶囊 + 悬浮间距）
+        static let bottomInset: CGFloat = 84
+    }
+
     enum Typography {
         static let title = Font.system(size: 20, weight: .semibold)
         static let cardTitle = Font.system(size: 14, weight: .regular)

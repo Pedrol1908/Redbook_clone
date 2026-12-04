@@ -45,13 +45,16 @@ struct NoteDetailView: View {
 
                 commentsPreview
             }
-            .padding(.bottom, 120)
+            .padding(.bottom, Theme.Dock.bottomInset + 64)
         }
         .background(Theme.Color.background)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .overlay(alignment: .bottom) {
             GlassGroup { actionBar }
+                .padding(.bottom, Theme.Dock.bottomInset)
         }
         .sheet(isPresented: $showComments) {
             CommentsView(noteId: note.id)

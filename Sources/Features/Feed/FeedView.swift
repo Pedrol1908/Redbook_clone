@@ -18,6 +18,8 @@ struct FeedView: View {
             .background(Theme.Color.background)
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationDestination(for: Note.self) { note in
                 NoteDetailView(note: note)
             }
