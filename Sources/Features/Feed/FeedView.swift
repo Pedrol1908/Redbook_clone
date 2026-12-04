@@ -16,6 +16,11 @@ struct FeedView: View {
                 .padding(.bottom, Theme.Dock.contentInset)
             }
             .background(Theme.Color.background)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { oldValue, newValue in
+                environment.dock.update(old: oldValue, new: newValue)
+            }
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)

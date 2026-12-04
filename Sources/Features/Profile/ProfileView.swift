@@ -41,6 +41,11 @@ struct ProfileView: View {
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)
             .contentMargins(.bottom, Theme.Dock.contentInset, for: .scrollContent)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { oldValue, newValue in
+                environment.dock.update(old: oldValue, new: newValue)
+            }
         }
     }
 }

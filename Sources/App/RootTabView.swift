@@ -47,8 +47,14 @@ struct RootTabView: View {
                 .frame(maxWidth: 520)
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.bottom, Theme.Dock.bottomOffset)
-                .ignoresSafeArea(.container, edges: .bottom)
+                .offset(y: environment.dock.isHidden ? Theme.Dock.height + 48 : 0)
+                .opacity(environment.dock.isHidden ? 0 : 1)
+                .animation(.snappy(duration: 0.28), value: environment.dock.isHidden)
+                .allowsHitTesting(!environment.dock.isHidden)
                 .ignoresSafeArea(.keyboard, edges: .bottom)
+        }
+        .onChange(of: selection) { _, _ in
+            environment.dock.show()
         }
     }
 }

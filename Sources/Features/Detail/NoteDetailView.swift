@@ -48,6 +48,11 @@ struct NoteDetailView: View {
             .padding(.bottom, Theme.Dock.detailContentInset)
         }
         .background(Theme.Color.background)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y
+        } action: { oldValue, newValue in
+            environment.dock.update(old: oldValue, new: newValue)
+        }
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
@@ -55,7 +60,6 @@ struct NoteDetailView: View {
         .overlay(alignment: .bottom) {
             GlassGroup { actionBar }
                 .padding(.bottom, Theme.Dock.overlayBottom)
-                .ignoresSafeArea(.container, edges: .bottom)
         }
         .sheet(isPresented: $showComments) {
             CommentsView(noteId: note.id)
