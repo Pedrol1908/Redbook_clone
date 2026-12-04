@@ -10,14 +10,19 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show toolchain
+      - name: Select newest Xcode
         run: |
+          latest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort | tail -1)
+          if [ -n "$latest" ]; then
+            echo "using $latest"
+            sudo xcode-select -s "$latest"
+          fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 

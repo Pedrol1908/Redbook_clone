@@ -45,21 +45,14 @@ struct NoteDetailView: View {
 
                 commentsPreview
             }
-            .padding(.bottom, Theme.Dock.detailContentInset)
+            .padding(.bottom, Theme.Spacing.xl)
         }
         .background(Theme.Color.background)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y
-        } action: { oldValue, newValue in
-            environment.dock.update(old: oldValue, new: newValue)
-        }
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
         .overlay(alignment: .bottom) {
             GlassGroup { actionBar }
-                .padding(.bottom, Theme.Dock.overlayBottom)
+                .padding(.bottom, Theme.Spacing.s)
         }
         .sheet(isPresented: $showComments) {
             CommentsView(noteId: note.id)

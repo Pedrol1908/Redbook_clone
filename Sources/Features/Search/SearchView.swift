@@ -33,18 +33,11 @@ struct SearchView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
-                .padding(.bottom, Theme.Dock.contentInset)
+                .padding(.bottom, Theme.Spacing.xl)
             }
             .background(Theme.Color.background)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y
-            } action: { oldValue, newValue in
-                environment.dock.update(old: oldValue, new: newValue)
-            }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .navigationDestination(for: Note.self) { note in
                 NoteDetailView(note: note)
             }

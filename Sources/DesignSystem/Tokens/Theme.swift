@@ -24,22 +24,6 @@ enum Theme {
         static let panel: CGFloat = 20
     }
 
-    /// 底部悬浮 Dock 的尺寸约定（全部相对安全区底边）。
-    enum Dock {
-        /// Dock 胶囊本体高度
-        static let height: CGFloat = 64
-        /// 胶囊整体向下偏移（正值 = 更靠近屏幕底边 / 小横条）。0 = 贴齐安全区底边
-        static let bottomOffset: CGFloat = 10
-        /// 胶囊顶边到安全区底边的距离
-        static var topFromSafeArea: CGFloat { height - bottomOffset }
-        /// 浮层（详情页操作条）底边到安全区底边的距离：Dock 顶边之上 12pt
-        static var overlayBottom: CGFloat { topFromSafeArea + 12 }
-        /// 滚动内容底部留白
-        static let contentInset: CGFloat = 96
-        /// 详情页滚动内容底部留白（还要让出操作条）
-        static let detailContentInset: CGFloat = 144
-    }
-
     enum Typography {
         static let title = Font.system(size: 20, weight: .semibold)
         static let cardTitle = Font.system(size: 14, weight: .regular)

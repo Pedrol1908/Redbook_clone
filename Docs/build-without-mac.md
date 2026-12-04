@@ -25,7 +25,7 @@ workflow 做的事：`brew install xcodegen` → `xcodegen generate` → `xcodeb
 
 第一次跑如果失败，八成是这两个原因：
 
-- runner 的 Xcode 版本低于工程要求的 SDK → 在 workflow 里加一步 `sudo xcode-select -s /Applications/Xcode_16*.app`，或把 `runs-on` 换到更新的 `macos-*`
+- runner 的 Xcode 版本低于工程要求的 SDK → workflow 已固定 `runs-on: macos-26` 并自动选最新的 `/Applications/Xcode*.app`；如果还报 SDK 不够，把 `runs-on` 换成更新的 `macos-*`
 - `xcodegen` 找不到 `Resources` 里的文件 → 检查 `project.yml` 的 `sources` 路径
 
 ## Windows 侧签名与安装

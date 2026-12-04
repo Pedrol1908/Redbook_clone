@@ -8,8 +8,6 @@ final class AppEnvironment {
     private(set) var repository: NoteRepository
     let telemetry: Telemetry
     let settings: AppSettings
-    /// 底部 Dock 的显示/隐藏状态（滚动时收起）
-    let dock = DockVisibility()
     private let persistence: Persistence
 
     init(persistence: Persistence, settings: AppSettings) {
