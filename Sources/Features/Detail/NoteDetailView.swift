@@ -29,9 +29,11 @@ struct NoteDetailView: View {
                     if !detail.tags.isEmpty {
                         FlowRow(spacing: 6) {
                             ForEach(detail.tags, id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(Theme.Typography.meta)
-                                    .foregroundStyle(Theme.Color.accent)
+                                NavigationLink(value: DetailRoute.tag(tag)) {
+                                    Text("#\(tag)")
+                                        .font(Theme.Typography.meta)
+                                        .foregroundStyle(Theme.Color.accent)
+                                }
                             }
                         }
                     }

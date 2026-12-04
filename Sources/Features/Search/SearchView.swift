@@ -4,6 +4,7 @@ struct SearchView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = SearchViewModel()
+    @State private var suggestionTask: Task<Void, Never>?
 
     /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
     private var columns: Int { sizeClass == .regular ? 3 : 2 }
@@ -13,6 +14,10 @@ struct SearchView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
                     searchField
+
+                    if !model.suggestions.isEmpty && model.notes.isEmpty {
+                        suggestionSection
+                    }
 
                     if !model.history.isEmpty && model.notes.isEmpty {
                         historySection
@@ -28,7 +33,7 @@ struct SearchView: View {
                     if !model.notes.isEmpty {
                         WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
                             ForEach(model.notes) { note in
-                                NavigationLink(value: note) {
+                                NavigationLink(value: DetailRoute.note(note)) {
                                     NoteCard(note: note)
                                 }
                                 .buttonStyle(.plain)
@@ -40,10 +45,28 @@ struct SearchView: View {
                 .padding(.bottom, Theme.Spacing.xl)
             }
             .background(Theme.Color.background)
+            .onChange(of: model.keyword) { _, newValue in
+                suggestionTask?.cancel()
+                let keyword = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else {
+                    model.suggestions = []
+                    return
+                }
+                suggestionTask = Task {
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard !Task.isCancelled else { return }
+                    await model.updateSuggestions(bridge: environment.webBridge, keyword: keyword)
+                }
+            }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Note.self) { note in
-                NoteDetailView(note: note)
+            .navigationDestination(for: DetailRoute.self) { route in
+                switch route {
+                case .note(let note):
+                    NoteDetailView(note: note)
+                case .tag(let tag):
+                    TagResultsView(keyword: tag)
+                }
             }
         }
     }
@@ -74,11 +97,44 @@ struct SearchView: View {
         .padding(.top, Theme.Spacing.s)
     }
 
-    private var historySection: some View {
+    private var suggestionSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            Text("最近搜索")
+            Text("联想")
                 .font(Theme.Typography.meta)
                 .foregroundStyle(Theme.Color.secondaryText)
+            ForEach(model.suggestions, id: \.self) { item in
+                Button {
+                    model.keyword = item
+                    model.suggestions = []
+                    Task { await model.submit(repository: environment.repository, telemetry: environment.telemetry) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.Color.secondaryText)
+                        Text(item)
+                            .font(Theme.Typography.body)
+                            .foregroundStyle(Theme.Color.primaryText)
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack {
+                Text("最近搜索")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+                Spacer()
+                Button("清空") { model.clearHistory() }
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
             FlowRow(spacing: Theme.Spacing.s) {
                 ForEach(model.history, id: \.self) { item in
                     Button {

@@ -55,11 +55,12 @@ final class WebViewClient: XHSAPI {
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {
-        let raw = await bridge.readNoteDetailJSON(timeoutMs: 3000)
+        let raw = await bridge.readCommentsJSON(scrollTimes: cursor == nil ? 3 : 2)
         let json = try decode(raw)
-        let list = json.first("comments")?.arrayValue ?? []
+        let list = json.first("list")?.arrayValue ?? []
         let comments = list.compactMap(Comment.init(json:))
-        return CommentPage(comments: comments, cursor: nil, hasMore: false)
+        let next = json.first("cursor")?.stringValue
+        return CommentPage(comments: comments, cursor: next, hasMore: next != nil)
     }
 
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {

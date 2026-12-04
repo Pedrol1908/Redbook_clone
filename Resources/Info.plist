@@ -30,6 +30,8 @@
 	</array>
 	<key>RelayBaseURL</key>
 	<string>https://your-relay.example.workers.dev</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存笔记图片到相册</string>
 	<key>RelayAppKey</key>
 	<string>REPLACE_WITH_APP_KEY</string>
 	<key>NSAppTransportSecurity</key>

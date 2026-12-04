@@ -7,7 +7,7 @@ struct FeedView: View {
 
     /// 宽屏（iPad / 大屏 iPhone 横屏）用三列
     private var columns: Int { sizeClass == .regular ? 3 : 2 }
-    @State private var path: [Note] = []
+    @State private var path: [DetailRoute] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -22,8 +22,13 @@ struct FeedView: View {
             .background(Theme.Color.background)
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Note.self) { note in
-                NoteDetailView(note: note)
+            .navigationDestination(for: DetailRoute.self) { route in
+                switch route {
+                case .note(let note):
+                    NoteDetailView(note: note)
+                case .tag(let tag):
+                    TagResultsView(keyword: tag)
+                }
             }
             .refreshable {
                 await model.load(repository: environment.repository, force: true)
@@ -34,9 +39,15 @@ struct FeedView: View {
             .onChange(of: environment.settings.useWebSource) { _, _ in
                 Task { await model.load(repository: environment.repository, force: true) }
             }
-            .overlay(alignment: .bottom) {
-                if model.isLoading && model.notes.isEmpty {
-                    ProgressView().padding(.bottom, 40)
+            .overlay(alignment: .top) {
+                if model.isLoading && !model.notes.isEmpty {
+                    Text("正在同步最新内容…")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .glassSurface(.chip)
+                        .padding(.top, Theme.Spacing.s)
                 }
             }
         }
@@ -73,7 +84,9 @@ struct FeedView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let errorText = model.errorText, model.notes.isEmpty {
+        if model.isLoading && model.notes.isEmpty {
+            SkeletonFeed(columns: columns)
+        } else if let errorText = model.errorText, model.notes.isEmpty {
             VStack(spacing: Theme.Spacing.m) {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.system(size: 28))
@@ -98,7 +111,7 @@ struct FeedView: View {
         } else {
             WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
                 ForEach(model.notes) { note in
-                    NavigationLink(value: note) {
+                    NavigationLink(value: DetailRoute.note(note)) {
                         NoteCard(note: note)
                     }
                     .buttonStyle(.plain)

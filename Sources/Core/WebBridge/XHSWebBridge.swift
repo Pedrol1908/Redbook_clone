@@ -188,6 +188,46 @@ final class XHSWebBridge: NSObject {
         """
     }
 
+    /// 搜索联想：加载搜索页，读站点状态里的 suggestions / hintWord
+    func readSearchSuggestions(keyword: String) async -> String {
+        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        guard await loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)") else {
+            return "[]"
+        }
+        return await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const search = s.search || {};
+        const list = search.suggestions || [];
+        const words = list.map(function (item) {
+          return (item && (item.keyword || item.name || item.text || item.word)) || '';
+        }).filter(function (w) { return !!w; });
+        if (!words.length && search.hintWord) { words.push(search.hintWord); }
+        return JSON.stringify(words);
+        """)
+    }
+
+    /// 评论区：先滚几次触发懒加载，再读状态里的评论列表
+    func readCommentsJSON(scrollTimes: Int = 3) async -> String {
+        await perform("""
+        for (let i = 0; i < \(scrollTimes); i++) {
+          window.scrollTo(0, document.body.scrollHeight);
+          await new Promise(function (r) { setTimeout(r, 700); });
+        }
+        const s = window.__INITIAL_STATE__ || {};
+        const note = s.note || {};
+        const map = note.noteDetailMap || {};
+        const first = Object.values(map)[0];
+        const noteObj = first ? (first.note || first) : {};
+        const comments = noteObj.comments || note.comments || {};
+        const list = (comments.list || comments.comments || comments) || [];
+        return JSON.stringify({
+          list: Array.isArray(list) ? list : [],
+          cursor: comments.cursor || null,
+          hasMore: !!comments.hasMore
+        });
+        """)
+    }
+
     func readState() async {
         await perform("""
         const s = window.__INITIAL_STATE__ || {};
