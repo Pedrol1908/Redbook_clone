@@ -134,10 +134,13 @@ final class XHSWebBridge: NSObject {
         return await perform("""
         const s = window.__INITIAL_STATE__ || {};
         const user = s.user || {};
-        const info = user.userInfo || user.user || null;
+        const info = (user.userInfo && user.userInfo.value) || user.userInfo
+          || (user.user && user.user.value) || user.user || null;
         const nickname = (info && (info.nickname || info.nickName || info.name)) || user.nickname || '';
         const userId = (info && (info.userId || info.id)) || user.userId || '';
-        const loggedIn = !!(nickname || userId || user.loggedIn || user.isLogin);
+        const flag = (user.loggedIn && user.loggedIn.value) ?? user.loggedIn
+          ?? (user.isLogin && user.isLogin.value) ?? user.isLogin;
+        const loggedIn = !!(nickname || userId || flag);
         return JSON.stringify({
           href: location.href,
           loggedIn: loggedIn,
@@ -161,6 +164,86 @@ final class XHSWebBridge: NSObject {
     /// 搜索结果卡片数组（原始 JSON）
     func readSearchCards(timeoutMs: Int = 15000) async -> String {
         await perform(cardsJS(path: "search", timeoutMs: timeoutMs))
+    }
+
+    /// DOM 兜底：官方状态对象没有更新时，直接读页面已经渲染的卡片。
+    /// 官方组件结构：section.note-item[data-note-id]，a.title、.cover img、.author-wrapper .name。
+    func readDOMCards(timeoutMs: Int = 15000) async -> String {
+        await perform("""
+        function parseCount(text) {
+          const raw = String(text || '').trim().replace(/,/g, '');
+          let numberText = '';
+          let dot = false;
+          for (const ch of raw) {
+            if (ch >= '0' && ch <= '9') { numberText += ch; continue; }
+            if (ch === '.' && !dot) { numberText += ch; dot = true; continue; }
+            break;
+          }
+          const n = Number(numberText) || 0;
+          const lower = raw.toLowerCase();
+          if (raw.indexOf('万') >= 0 || lower.indexOf('w') >= 0) { return Math.round(n * 10000); }
+          if (raw.indexOf('千') >= 0 || lower.indexOf('k') >= 0) { return Math.round(n * 1000); }
+          return Math.round(n);
+        }
+        function readCards() {
+          const nodes = Array.from(document.querySelectorAll('section.note-item[data-note-id]'));
+          return nodes.map(function (sec) {
+            const id = sec.getAttribute('data-note-id') || '';
+            const titleEl = sec.querySelector('a.title') || sec.querySelector('.title');
+            const title = titleEl ? (titleEl.innerText || '').trim() : '';
+            const link = sec.querySelector('a.title[href]') || sec.querySelector('a[href*="/explore/"]');
+            const href = link ? link.href : '';
+            let token = '';
+            try { token = new URL(href, location.origin).searchParams.get('xsec_token') || ''; } catch (e) {}
+            const img = sec.querySelector('.cover img') || sec.querySelector('img');
+            const cover = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
+            const authorEl = sec.querySelector('.author-wrapper .name') || sec.querySelector('.author .name') || sec.querySelector('.name');
+            const author = authorEl ? (authorEl.innerText || '').trim() : '';
+            const avatarEl = sec.querySelector('.author-wrapper img') || sec.querySelector('.author img');
+            const avatar = avatarEl ? (avatarEl.currentSrc || avatarEl.src || '') : '';
+            const likeEl = sec.querySelector('.like-wrapper .count, .like-container .count, .footer .count, .interact .count, .like .count');
+            const likedCount = parseCount(likeEl ? likeEl.innerText : '');
+            const dw = Number(sec.getAttribute('data-width')) || 0;
+            const dh = Number(sec.getAttribute('data-height')) || 0;
+            const width = (img && img.naturalWidth) || dw;
+            const height = (img && img.naturalHeight) || dh;
+            const isVideo = !!sec.querySelector('.play-icon, video');
+            return {
+              id: id,
+              xsecToken: token,
+              noteCard: {
+                noteId: id,
+                displayTitle: title,
+                type: isVideo ? 'video' : 'normal',
+                user: { nickname: author, avatar: avatar },
+                cover: { urlDefault: cover, url: cover, width: width, height: height },
+                interactInfo: { likedCount: likedCount }
+              }
+            };
+          }).filter(function (item) { return !!item.id; });
+        }
+        const deadline = Date.now() + \(timeoutMs);
+        let cards = readCards();
+        let scrolls = 0;
+        while (!cards.length && Date.now() < deadline) {
+          if (scrolls < 3) { window.scrollBy(0, 700); scrolls += 1; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+          cards = readCards();
+        }
+        return JSON.stringify(cards);
+        """)
+    }
+
+    /// 给调试页用：直接返回卡片数量和首卡 DOM，确认选择器是否命中。
+    func readDOMDebug() async -> String {
+        await perform("""
+        const nodes = Array.from(document.querySelectorAll('section.note-item[data-note-id]'));
+        return JSON.stringify({
+          href: location.href,
+          count: nodes.length,
+          first: nodes.length ? nodes[0].outerHTML.slice(0, 2500) : ''
+        });
+        """)
     }
 
     /// 笔记详情对象（原始 JSON）

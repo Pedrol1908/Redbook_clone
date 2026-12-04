@@ -23,6 +23,7 @@ struct WebSourceView: View {
                         Button("登录态") { Task { await bridge.checkLogin() } }
                         Button("页面状态") { Task { await bridge.readState() } }
                         Button("签名函数") { Task { await bridge.checkSigner() } }
+                        Button("DOM计数") { Task { await bridge.readDOMDebug() } }
                     }
                     .buttonStyle(.bordered)
                     .font(.system(size: 12))

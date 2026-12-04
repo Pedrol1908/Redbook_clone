@@ -23,20 +23,15 @@ final class WebViewClient: XHSAPI {
         guard await bridge.loadPage(url) else {
             throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
         }
-        let raw = useFeed ? await bridge.readFeedCards() : await bridge.readSearchCards()
-        let json = try decode(raw)
-        let items = json.arrayValue ?? []
-        var notes: [Note] = []
-        for item in items {
-            if let id = item.first("id")?.stringValue ?? item.first("noteId")?.stringValue,
-               let token = item.first("xsecToken")?.stringValue, !token.isEmpty {
-                tokens[id] = token
-            }
-            let card = item.first("noteCard") ?? item
-            if let note = Note(json: card) { notes.append(note) }
+        var raw = useFeed ? await bridge.readFeedCards() : await bridge.readSearchCards()
+        var notes = try mapNotes(from: raw)
+        if notes.isEmpty {
+            // 状态对象不一定随 Vue 页面更新；直接读已经渲染的 note-item。
+            raw = await bridge.readDOMCards()
+            notes = try mapNotes(from: raw)
         }
         guard !notes.isEmpty else {
-            throw APIError.decoding("页面已就绪但没读到笔记（feed 为空），可能需要登录或页面结构变化")
+            throw APIError.decoding("页面已就绪但状态与 DOM 都没读到笔记，请查看调试页的 DOM 计数")
         }
         return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
     }
@@ -68,6 +63,21 @@ final class WebViewClient: XHSAPI {
 
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {
         CommentPage(comments: [], cursor: nil, hasMore: false)
+    }
+
+    private func mapNotes(from raw: String) throws -> [Note] {
+        let json = try decode(raw)
+        let items = json.arrayValue ?? []
+        var notes: [Note] = []
+        for item in items {
+            if let id = item.first("id")?.stringValue ?? item.first("noteId")?.stringValue,
+               let token = item.first("xsecToken")?.stringValue, !token.isEmpty {
+                tokens[id] = token
+            }
+            let card = item.first("noteCard") ?? item
+            if let note = Note(json: card) { notes.append(note) }
+        }
+        return notes
     }
 
     private func decode(_ raw: String) throws -> JSONValue {
