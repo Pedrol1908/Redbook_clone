@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ProfileView: View {
     @Environment(AppEnvironment.self) private var environment
+    @State private var showWebSource = false
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -15,6 +16,13 @@ struct ProfileView: View {
                         }
                     LabeledContent("中转服务", value: settings.relayBaseURL.host() ?? "-")
                     Text("JustOneAPI Token 只放在中转服务里，客户端不持有。详见 Tools/relay-worker.js")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+
+                Section("小红书网页数据源") {
+                    Button("打开网页并登录") { showWebSource = true }
+                    Text("借官方网页的登录态与签名取数据：先在网页里登录小红书账号，再用底部按钮验证首页 / 搜索 / 详情 / 评论能否取到。")
                         .font(Theme.Typography.meta)
                         .foregroundStyle(Theme.Color.secondaryText)
                 }
@@ -40,6 +48,9 @@ struct ProfileView: View {
             }
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showWebSource) {
+                WebSourceView()
+            }
         }
     }
 }

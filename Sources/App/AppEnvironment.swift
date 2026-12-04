@@ -8,6 +8,8 @@ final class AppEnvironment {
     private(set) var repository: NoteRepository
     let telemetry: Telemetry
     let settings: AppSettings
+    /// 官方网页数据源桥（WKWebView 登录态 + 站点签名）。
+    let webBridge = XHSWebBridge()
     private let persistence: Persistence
 
     init(persistence: Persistence, settings: AppSettings) {
