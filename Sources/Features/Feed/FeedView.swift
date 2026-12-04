@@ -27,6 +27,9 @@ struct FeedView: View {
             .task {
                 await model.load(repository: environment.repository)
             }
+            .onChange(of: environment.settings.useWebSource) { _, _ in
+                Task { await model.load(repository: environment.repository, force: true) }
+            }
             .overlay(alignment: .bottom) {
                 if model.isLoading && model.notes.isEmpty {
                     ProgressView().padding(.bottom, 40)

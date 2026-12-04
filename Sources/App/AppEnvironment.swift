@@ -10,13 +10,15 @@ final class AppEnvironment {
     let settings: AppSettings
     /// 官方网页数据源桥（WKWebView 登录态 + 站点签名）。
     let webBridge = XHSWebBridge()
+    /// 当前选中的 Tab（登录成功后要跳回首页）
+    var selectedTab: RootTabView.AppTab = .feed
     private let persistence: Persistence
 
     init(persistence: Persistence, settings: AppSettings) {
         self.persistence = persistence
         self.settings = settings
         self.telemetry = Telemetry(settings: settings)
-        self.repository = Self.makeRepository(settings: settings, persistence: persistence)
+        self.repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
     }
 
     static func live() -> AppEnvironment {
@@ -29,15 +31,20 @@ final class AppEnvironment {
         return AppEnvironment(persistence: .inMemory, settings: settings)
     }
 
-    /// 切换 fixture / 中转服务后调用，重建仓储。
+    /// 切换数据源后调用，重建仓储。
     func reloadDataSource() {
-        repository = Self.makeRepository(settings: settings, persistence: persistence)
+        repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
     }
 
-    private static func makeRepository(settings: AppSettings, persistence: Persistence) -> NoteRepository {
-        let api: any XHSAPI = settings.useFixtures
-            ? FixtureClient()
-            : XHSClient(transport: HTTPTransport(), tokenProvider: RelayTokenProvider(settings: settings))
+    private static func makeRepository(settings: AppSettings, persistence: Persistence, bridge: XHSWebBridge) -> NoteRepository {
+        let api: any XHSAPI
+        if settings.useWebSource {
+            api = WebViewClient(bridge: bridge)
+        } else if settings.useFixtures {
+            api = FixtureClient()
+        } else {
+            api = XHSClient(transport: HTTPTransport(), tokenProvider: RelayTokenProvider(settings: settings))
+        }
         return NoteRepository(api: api, persistence: persistence)
     }
 }
@@ -46,6 +53,8 @@ final class AppEnvironment {
 final class AppSettings {
     /// true 时走 Resources/Fixtures，不发真实请求。
     var useFixtures: Bool = true
+    /// true 时走官方网页数据源（需要先在网页里登录小红书账号）。
+    var useWebSource: Bool = false
     /// 中转服务地址，App 永远不直接持有 JustOneAPI Token。
     var relayBaseURL: URL = {
         let raw = Bundle.main.object(forInfoDictionaryKey: "RelayBaseURL") as? String

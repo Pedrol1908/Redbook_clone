@@ -11,6 +11,10 @@ struct ProfileView: View {
         NavigationStack {
             List {
                 Section("数据源") {
+                    Toggle("使用官方网页数据源", isOn: $settings.useWebSource)
+                        .onChange(of: settings.useWebSource) { _, _ in
+                            environment.reloadDataSource()
+                        }
                     Toggle("使用本地样例数据", isOn: $settings.useFixtures)
                         .onChange(of: settings.useFixtures) { _, _ in
                             environment.reloadDataSource()

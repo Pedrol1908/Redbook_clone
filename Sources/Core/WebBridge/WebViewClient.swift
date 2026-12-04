@@ -1,0 +1,79 @@
+import Foundation
+
+/// 官方网页数据源：让常驻的隐藏 WKWebView 加载官方页面，页面自己带签名拉数据，
+/// 我们读它的 __INITIAL_STATE__，再映射成现有的 Note / NoteDetail / Comment。
+final class WebViewClient: XHSAPI {
+    private let bridge: XHSWebBridge
+    /// noteId -> xsec_token（详情页 URL 需要）
+    private var tokens: [String: String] = [:]
+
+    init(bridge: XHSWebBridge) {
+        self.bridge = bridge
+    }
+
+    func searchNotes(keyword: String, page: Int) async throws -> NotePage {
+        let useFeed = keyword.isEmpty || keyword == "推荐"
+        let url: String
+        if useFeed {
+            url = "https://www.xiaohongshu.com/explore"
+        } else {
+            let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+            url = "https://www.xiaohongshu.com/search_result?keyword=\(encoded)"
+        }
+        guard await bridge.loadPage(url) else {
+            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
+        }
+        let raw = useFeed ? await bridge.readFeedCards() : await bridge.readSearchCards()
+        let json = try decode(raw)
+        let items = json.arrayValue ?? []
+        var notes: [Note] = []
+        for item in items {
+            if let id = item.first("id")?.stringValue ?? item.first("noteId")?.stringValue,
+               let token = item.first("xsecToken")?.stringValue, !token.isEmpty {
+                tokens[id] = token
+            }
+            let card = item.first("noteCard") ?? item
+            if let note = Note(json: card) { notes.append(note) }
+        }
+        return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
+    }
+
+    func noteDetail(id: String) async throws -> NoteDetail {
+        var url = "https://www.xiaohongshu.com/explore/\(id)"
+        if let token = tokens[id], !token.isEmpty {
+            url += "?xsec_token=\(token)&xsec_source=pc_feed"
+        }
+        guard await bridge.loadPage(url) else {
+            throw APIError.transport("详情页未就绪（\(bridge.kernelText)）")
+        }
+        let raw = await bridge.readNoteDetailJSON()
+        let json = try decode(raw)
+        guard let detail = NoteDetail(json: json) else {
+            throw APIError.decoding("详情解析失败：" + raw.prefix(200))
+        }
+        return detail
+    }
+
+    func comments(noteId: String, cursor: String?) async throws -> CommentPage {
+        let raw = await bridge.readNoteDetailJSON(timeoutMs: 3000)
+        let json = try decode(raw)
+        let list = json.first("comments")?.arrayValue ?? []
+        let comments = list.compactMap(Comment.init(json:))
+        return CommentPage(comments: comments, cursor: nil, hasMore: false)
+    }
+
+    func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {
+        CommentPage(comments: [], cursor: nil, hasMore: false)
+    }
+
+    private func decode(_ raw: String) throws -> JSONValue {
+        guard let data = raw.data(using: .utf8) else {
+            throw APIError.decoding("空响应")
+        }
+        do {
+            return try JSONDecoder().decode(JSONValue.self, from: data)
+        } catch {
+            throw APIError.decoding("JSON 解析失败：" + raw.prefix(200))
+        }
+    }
+}

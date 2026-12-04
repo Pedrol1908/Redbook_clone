@@ -114,4 +114,8 @@ struct WebViewHost: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
+        uiView.navigationDelegate = nil
+    }
 }

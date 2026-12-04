@@ -3,42 +3,51 @@ import Observation
 import WebKit
 
 /// 借官方网页的登录态与签名取数据。
-/// 原理：WKWebView 加载 www.xiaohongshu.com 后，页面自己的 fetch 会被站点脚本加上 x-s / x-t 签名，
-/// 我们在页面上下文里发同源请求，再把 JSON 拿回原生。
+/// 原理：WKWebView 加载 www.xiaohongshu.com，页面自己带签名拉数据，我们只读它的 __INITIAL_STATE__。
 ///
 /// 实现要点：
-/// - 用 callAsyncJavaScript（脚本当作 async 函数体，可 await fetch）；evaluateJavaScript 不认 Promise；
-/// - 脚本跑在 .page 内容世界，才能用站点自己装好的 fetch 签名；
-/// - 请求前先确认页面真的加载完（域名对 + readyState complete + 站点状态对象在），
-///   否则相对路径没有 base，fetch 会直接抛 "URL is not valid"；
-/// - URL 一律写绝对地址，避免依赖文档 base；
-/// - 不改写页面原型；WKWebView 每次新建，桥只持弱引用。
+/// - 用 callAsyncJavaScript（脚本当作 async 函数体，可 await）；evaluateJavaScript 不认 Promise；
+/// - 脚本跑在 .page 内容世界；
+/// - 必须用桌面 UA：手机 UA 下网页版不给登录入口；
+/// - 不改写页面原型；
+/// - 多个 WebViewHost 可以同时挂载（根视图常驻一个、弹窗里一个），桥取最近挂载的那个。
 @Observable
 final class XHSWebBridge: NSObject {
-    private static let origin = "https://www.xiaohongshu.com"
+    /// 桌面 UA：手机 UA 下小红书网页版只提示下载 App，没有登录入口
+    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-    private weak var webView: WKWebView?
+    private final class WeakBox {
+        weak var value: WKWebView?
+        init(_ value: WKWebView) { self.value = value }
+    }
+
+    private var boxes: [WeakBox] = []
+    private var webView: WKWebView? { boxes.compactMap(\.value).last }
+
     private(set) var isLoaded = false
     private(set) var isBusy = false
     var lastResult: String = ""
-    var kernelText: String = "加载中…"
-
-    /// 桌面 UA：手机 UA 下小红书网页版不给登录（只提示下载 App），桌面 UA 才有扫码/短信/微信登录弹窗
-    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    var kernelText: String = "未挂载"
 
     func attach(_ webView: WKWebView) {
-        self.webView = webView
+        boxes.removeAll { $0.value == nil || $0.value === webView }
+        boxes.append(WeakBox(webView))
         webView.navigationDelegate = self
         isLoaded = false
         kernelText = "加载中…"
         load()
     }
 
-    func detach() {
-        webView?.navigationDelegate = nil
-        webView = nil
-        isLoaded = false
-        kernelText = "未挂载"
+    func detach(_ webView: WKWebView? = nil) {
+        if let webView {
+            boxes.removeAll { $0.value == nil || $0.value === webView }
+        } else {
+            boxes.removeAll { $0.value == nil }
+        }
+        if self.webView == nil {
+            isLoaded = false
+            kernelText = "未挂载"
+        }
     }
 
     func load(_ urlString: String = "https://www.xiaohongshu.com/explore") {
@@ -48,7 +57,7 @@ final class XHSWebBridge: NSObject {
         webView.load(URLRequest(url: url))
     }
 
-    // MARK: - 在页面上下文执行 JS（脚本是 async 函数体）
+    // MARK: - 在页面上下文执行 JS
 
     func run(_ js: String, timeout: TimeInterval = 20) async -> String {
         await withTaskGroup(of: String.self) { group in
@@ -88,7 +97,6 @@ final class XHSWebBridge: NSObject {
     });
     """
 
-    /// 等页面真正可用：域名是 xiaohongshu、文档 complete、站点状态对象已注入
     func waitUntilReady(timeout: TimeInterval = 25) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -112,177 +120,104 @@ final class XHSWebBridge: NSObject {
         return false
     }
 
-    // MARK: - 验证用探针
-
-    func checkLogin() async {
-        await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const u = (s.user && s.user.userInfo) || null;
-        return JSON.stringify({
-          href: location.href,
-          cookieHasSession: document.cookie.indexOf('web_session') >= 0,
-          cookieHasA1: document.cookie.indexOf('a1') >= 0,
-          loggedIn: !!(u && (u.userId || u.nickname)),
-          nickname: u ? (u.nickname || '') : '',
-          feedsInState: (s.feed && s.feed.feeds && s.feed.feeds.length) || 0
-        });
-        """)
-    }
-
-    func readState() async {
-        await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const feeds = (s.feed && s.feed.feeds) || [];
-        const first = feeds.length ? (feeds[0].noteCard || {}) : {};
-        return JSON.stringify({
-          feeds: feeds.length,
-          noteId: first.noteId || '',
-          xsecToken: first.xsecToken || '',
-          title: first.displayTitle || '',
-          keys: Object.keys(first).slice(0, 24)
-        });
-        """)
-    }
-
-    func testHomeFeed() async {
-        await perform(fetchJS(
-            path: "/api/sns/web/v1/homefeed",
-            method: "POST",
-            body: #"{"source":"explore_feed","num":18,"cursor_score":""}"#
-        ))
-    }
-
-    func testSearch(keyword: String = "咖啡") async {
-        let body = "{\"keyword\":\"\(keyword)\",\"page\":1,\"page_size\":20,\"search_id\":\"\(Self.randomHex(32))\",\"sort\":\"general\",\"note_type\":0}"
-        await perform(fetchJS(path: "/api/sns/web/v1/search/notes", method: "POST", body: body))
-    }
-
-    func testDetail(noteId: String, xsecToken: String) async {
-        let body = "{\"source_note_id\":\"\(noteId)\",\"image_formats\":[\"jpg\",\"webp\",\"avif\"],\"extra\":{\"need_body\":true},\"xsec_token\":\"\(xsecToken)\"}"
-        await perform(fetchJS(path: "/api/sns/web/v1/feed", method: "POST", body: body))
-    }
-
-    func testComments(noteId: String) async {
-        let path = "/api/sns/web/v2/comment/page?note_id=\(noteId)&cursor=&top_comment_id=&image_formats=jpg,webp,avif"
-        await perform(fetchJS(path: path, method: "GET", body: nil))
-    }
-
-    // MARK: - 登录（手机号验证码 / 扫码）
-
-    /// 发送短信验证码：GET /api/sns/web/v2/login/send_code
-    func sendLoginCode(phone: String, zone: String) async -> String {
-        guard await waitUntilReady() else { return notReady() }
-        return await perform(rawFetchJS(
-            path: "/api/sns/web/v2/login/send_code?phone=\(phone)&zone=\(zone)&type=login",
-            method: "GET",
-            body: nil
-        ))
-    }
-
-    /// 验证码登录：POST /api/sns/web/v2/login/code
-    func loginWithCode(phone: String, code: String, zone: String) async -> String {
-        guard await waitUntilReady() else { return notReady() }
-        let body = "{\"phone\":\"\(phone)\",\"code\":\"\(code)\",\"zone\":\"\(zone)\",\"type\":\"login\"}"
-        return await perform(rawFetchJS(path: "/api/sns/web/v2/login/code", method: "POST", body: body))
-    }
-
-    /// 创建扫码登录二维码：POST /api/sns/web/v1/login/qrcode/create
-    func createLoginQrCode() async -> String {
-        guard await waitUntilReady() else { return notReady() }
-        return await perform(rawFetchJS(path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: "{}"))
-    }
-
-    /// 轮询二维码状态：GET /api/sns/web/v1/login/qrcode/status
-    func pollLoginQrCode(qrId: String) async -> String {
-        guard await waitUntilReady() else { return notReady() }
-        return await perform(rawFetchJS(
-            path: "/api/sns/web/v1/login/qrcode/status?qr_id=\(qrId)",
-            method: "GET",
-            body: nil
-        ))
-    }
-
-    /// 当前登录用户：GET /api/sns/web/v2/user/me
-    func fetchMe() async -> String {
-        guard await waitUntilReady() else { return notReady() }
-        return await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
-    }
-
-    private func notReady() -> String {
-        "{\"error\":\"页面未就绪\",\"kernel\":\"\(Self.escape(kernelText))\"}"
-    }
-
-    // MARK: - 读页面状态（不自己发请求：让官方页面自己带签名拉数据，我们只读它的状态）
-
     /// 加载指定页面并等它就绪
     func loadPage(_ urlString: String) async -> Bool {
         load(urlString)
         return await waitUntilReady(timeout: 30)
     }
 
-    /// 首页 feed：在页面里轮询 feed.feeds，直到有数据或超时
-    func readFeedState(timeoutMs: Int = 15000) async -> String {
-        await perform("""
-        const deadline = Date.now() + \(timeoutMs);
-        let feeds = [];
-        while (Date.now() < deadline) {
-          const s = window.__INITIAL_STATE__ || {};
-          feeds = (s.feed && s.feed.feeds) || [];
-          if (feeds.length) { break; }
-          await new Promise(function (r) { setTimeout(r, 500); });
-        }
-        const first = feeds.length ? feeds[0] : null;
+    // MARK: - 读页面状态（官方页面自己带签名拉数据）
+
+    /// 登录态：cookie + 站点用户状态
+    func checkLoginRaw() async -> String {
+        await waitUntilReady()
+        return await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const u = (s.user && s.user.userInfo) || null;
         return JSON.stringify({
           href: location.href,
-          count: feeds.length,
-          firstKeys: first ? Object.keys(first) : [],
-          head: first ? JSON.stringify(first).slice(0, 1500) : ''
+          cookieHasSession: document.cookie.indexOf('web_session') >= 0,
+          loggedIn: !!(u && (u.userId || u.nickname)),
+          nickname: u ? (u.nickname || '') : '',
+          avatar: u ? (u.avatar || '') : ''
         });
         """)
     }
 
-    /// 搜索结果：轮询 search.feeds
-    func readSearchState(timeoutMs: Int = 15000) async -> String {
-        await perform("""
-        const deadline = Date.now() + \(timeoutMs);
-        let feeds = [];
-        while (Date.now() < deadline) {
-          const s = window.__INITIAL_STATE__ || {};
-          feeds = (s.search && s.search.feeds) || [];
-          if (feeds.length) { break; }
-          await new Promise(function (r) { setTimeout(r, 500); });
-        }
-        const first = feeds.length ? feeds[0] : null;
-        return JSON.stringify({
-          href: location.href,
-          count: feeds.length,
-          firstKeys: first ? Object.keys(first) : [],
-          head: first ? JSON.stringify(first).slice(0, 1500) : ''
-        });
-        """)
+    func checkLogin() async {
+        _ = await checkLoginRaw()
     }
 
-    /// 笔记详情页：读 note 状态
-    func readNoteState(timeoutMs: Int = 15000) async -> String {
+    /// 首页 feed 卡片数组（原始 JSON）
+    func readFeedCards(timeoutMs: Int = 15000) async -> String {
+        await perform(cardsJS(path: "feed", timeoutMs: timeoutMs))
+    }
+
+    /// 搜索结果卡片数组（原始 JSON）
+    func readSearchCards(timeoutMs: Int = 15000) async -> String {
+        await perform(cardsJS(path: "search", timeoutMs: timeoutMs))
+    }
+
+    /// 笔记详情对象（原始 JSON）
+    func readNoteDetailJSON(timeoutMs: Int = 15000) async -> String {
         await perform("""
         const deadline = Date.now() + \(timeoutMs);
         let note = {};
         while (Date.now() < deadline) {
           const s = window.__INITIAL_STATE__ || {};
-          note = s.note || {};
-          const map = note.noteDetailMap || {};
-          if (Object.keys(map).length) { break; }
+          const map = (s.note && s.note.noteDetailMap) || {};
+          const first = Object.values(map)[0];
+          if (first) { note = first.note || first; break; }
           await new Promise(function (r) { setTimeout(r, 500); });
         }
+        return JSON.stringify(note);
+        """)
+    }
+
+    private func cardsJS(path: String, timeoutMs: Int) -> String {
+        """
+        const deadline = Date.now() + \(timeoutMs);
+        let feeds = [];
+        while (Date.now() < deadline) {
+          const s = window.__INITIAL_STATE__ || {};
+          feeds = (s.\(path) && s.\(path).feeds) || [];
+          if (feeds.length) { break; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        return JSON.stringify(feeds);
+        """
+    }
+
+    // MARK: - 调试探针
+
+    func readFeedState() async {
+        await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const feeds = (s.feed && s.feed.feeds) || [];
+        const first = feeds.length ? feeds[0] : null;
         return JSON.stringify({
           href: location.href,
-          noteKeys: Object.keys(note),
-          head: JSON.stringify(note).slice(0, 2000)
+          count: feeds.length,
+          firstKeys: first ? Object.keys(first) : [],
+          head: first ? JSON.stringify(first).slice(0, 1500) : ''
         });
         """)
     }
 
-    /// 页面上有没有可用的签名函数（决定原生直连接口是否可行）
+    func readSearchState() async {
+        await perform("""
+        const s = window.__INITIAL_STATE__ || {};
+        const feeds = (s.search && s.search.feeds) || [];
+        const first = feeds.length ? feeds[0] : null;
+        return JSON.stringify({
+          href: location.href,
+          count: feeds.length,
+          firstKeys: first ? Object.keys(first) : [],
+          head: first ? JSON.stringify(first).slice(0, 1500) : ''
+        });
+        """)
+    }
+
     func checkSigner() async {
         await perform("""
         const keys = Object.keys(window).filter(function (k) { return /webms|sign|xhs|encrypt/i.test(k); });
@@ -294,7 +229,7 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
-    /// 在页面里找到「登录」入口并点开登录弹窗（官方登录页路径已 404，改走首页入口）
+    /// 在页面里找到「登录」入口并点开登录弹窗
     func openLoginEntry() async {
         await perform("""
         const nodes = Array.from(document.querySelectorAll('button, a, span, div'));
@@ -324,58 +259,6 @@ final class XHSWebBridge: NSObject {
         lastResult = result
         isBusy = false
         return result
-    }
-
-    private func fetchJS(path: String, method: String, body: String?) -> String {
-        let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
-        return """
-        try {
-          const res = await fetch('\(Self.origin)\(path)', {
-            method: '\(method)',
-            headers: {
-              'Content-Type': 'application/json;charset=UTF-8',
-              'Accept': 'application/json, text/plain, */*'
-            },
-            body: \(bodyLiteral)
-          });
-          const text = await res.text();
-          return JSON.stringify({
-            status: res.status,
-            length: text.length,
-            hasNoteCard: text.indexOf('noteCard') >= 0,
-            head: text.slice(0, 1200)
-          });
-        } catch (e) {
-          return JSON.stringify({ error: String(e), href: location.href, ready: document.readyState });
-        }
-        """
-    }
-
-    /// 返回原始响应文本（登录类接口要看 code/msg/data）
-    private func rawFetchJS(path: String, method: String, body: String?) -> String {
-        let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
-        return """
-        try {
-          const res = await fetch('\(Self.origin)\(path)', {
-            method: '\(method)',
-            headers: {
-              'Content-Type': 'application/json;charset=UTF-8',
-              'Accept': 'application/json, text/plain, */*'
-            },
-            body: \(bodyLiteral),
-            credentials: 'include'
-          });
-          const text = await res.text();
-          return JSON.stringify({ status: res.status, text: text.slice(0, 4000) });
-        } catch (e) {
-          return JSON.stringify({ error: String(e), href: location.href, ready: document.readyState });
-        }
-        """
-    }
-
-    private static func randomHex(_ count: Int) -> String {
-        let chars = Array("0123456789abcdef")
-        return String((0..<count).map { _ in chars.randomElement() ?? "0" })
     }
 
     private static func escape(_ text: String) -> String {

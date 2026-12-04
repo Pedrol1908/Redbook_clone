@@ -94,6 +94,9 @@ struct LoginView: View {
                     .padding(.top, 10)
 
                 Button {
+                    environment.settings.useWebSource = true
+                    environment.reloadDataSource()
+                    environment.selectedTab = .feed
                     dismiss()
                 } label: {
                     Text("登录此账号")
@@ -525,7 +528,12 @@ struct LoginView: View {
                 Button("完成") {
                     Task {
                         await refreshAccount()
-                        step = .account
+                        if isLoggedIn {
+                            environment.settings.useWebSource = true
+                            environment.reloadDataSource()
+                            environment.selectedTab = .feed
+                        }
+                        dismiss()
                     }
                 }
                 .font(.system(size: 15))
@@ -539,20 +547,17 @@ struct LoginView: View {
     // MARK: - 账号状态
 
     private func refreshAccount() async {
-        let raw = await bridge.fetchMe()
-        guard let parsed = LoginViewModel.parse(raw),
-              let data = parsed.text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let payload = obj["data"] as? [String: Any] else {
+        let raw = await bridge.checkLoginRaw()
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             isLoggedIn = false
             return
         }
-        let user = (payload["user"] as? [String: Any]) ?? payload
-        nickname = (user["nickname"] as? String) ?? (user["nick_name"] as? String) ?? ""
-        if let avatar = (user["avatar"] as? String) ?? (user["image"] as? String) {
+        nickname = (obj["nickname"] as? String) ?? ""
+        if let avatar = obj["avatar"] as? String, !avatar.isEmpty {
             avatarURL = URL(string: avatar)
         }
-        isLoggedIn = !nickname.isEmpty
+        isLoggedIn = (obj["loggedIn"] as? Bool) ?? false
     }
 
     private var brandRed: Color { Color(red: 1.0, green: 0.14, blue: 0.26) }
