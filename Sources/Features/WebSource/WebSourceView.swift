@@ -74,6 +74,13 @@ struct WebSourceView: View {
 struct WebViewHost: UIViewRepresentable {
     let bridge: XHSWebBridge
 
+    final class Coordinator {
+        let bridge: XHSWebBridge
+        init(bridge: XHSWebBridge) { self.bridge = bridge }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -85,7 +92,8 @@ struct WebViewHost: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
-        uiView.navigationDelegate = nil
+    /// 页面关掉时把这座 WebView 从桥里摘掉，否则桥会继续往已经消失的 WebView 上发请求
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.bridge.detach(uiView)
     }
 }

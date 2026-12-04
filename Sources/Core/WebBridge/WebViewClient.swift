@@ -35,6 +35,9 @@ final class WebViewClient: XHSAPI {
             let card = item.first("noteCard") ?? item
             if let note = Note(json: card) { notes.append(note) }
         }
+        guard !notes.isEmpty else {
+            throw APIError.decoding("页面已就绪但没读到笔记（feed 为空），可能需要登录或页面结构变化")
+        }
         return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
     }
 

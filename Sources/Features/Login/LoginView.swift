@@ -547,17 +547,31 @@ struct LoginView: View {
     // MARK: - 账号状态
 
     private func refreshAccount() async {
+        if await readAccountState() { return }
+        // 登录完状态可能还没进页面，重新加载一次再读
+        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+        _ = await readAccountState()
+    }
+
+    private func readAccountState() async -> Bool {
         let raw = await bridge.checkLoginRaw()
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             isLoggedIn = false
-            return
+            return false
         }
         nickname = (obj["nickname"] as? String) ?? ""
         if let avatar = obj["avatar"] as? String, !avatar.isEmpty {
             avatarURL = URL(string: avatar)
         }
         isLoggedIn = (obj["loggedIn"] as? Bool) ?? false
+        if !isLoggedIn {
+            let keys = (obj["userKeys"] as? [String])?.joined(separator: ",") ?? ""
+            errorText = "未检测到登录态（userKeys: \(keys)）"
+        } else {
+            errorText = nil
+        }
+        return isLoggedIn
     }
 
     private var brandRed: Color { Color(red: 1.0, green: 0.14, blue: 0.26) }

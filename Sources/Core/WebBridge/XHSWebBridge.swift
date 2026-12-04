@@ -128,18 +128,23 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 读页面状态（官方页面自己带签名拉数据）
 
-    /// 登录态：cookie + 站点用户状态
+    /// 登录态：站点用户状态 + cookie 键名诊断（web_session 是 HttpOnly，看不到值）
     func checkLoginRaw() async -> String {
         _ = await waitUntilReady()
         return await perform("""
         const s = window.__INITIAL_STATE__ || {};
-        const u = (s.user && s.user.userInfo) || null;
+        const user = s.user || {};
+        const info = user.userInfo || user.user || null;
+        const nickname = (info && (info.nickname || info.nickName || info.name)) || user.nickname || '';
+        const userId = (info && (info.userId || info.id)) || user.userId || '';
+        const loggedIn = !!(nickname || userId || user.loggedIn || user.isLogin);
         return JSON.stringify({
           href: location.href,
-          cookieHasSession: document.cookie.indexOf('web_session') >= 0,
-          loggedIn: !!(u && (u.userId || u.nickname)),
-          nickname: u ? (u.nickname || '') : '',
-          avatar: u ? (u.avatar || '') : ''
+          loggedIn: loggedIn,
+          nickname: nickname,
+          avatar: (info && (info.avatar || info.image)) || user.avatar || '',
+          cookieKeys: document.cookie.split(';').map(function (c) { return c.split('=')[0].trim(); }).slice(0, 20),
+          userKeys: Object.keys(user).slice(0, 20)
         });
         """)
     }
@@ -176,11 +181,30 @@ final class XHSWebBridge: NSObject {
 
     private func cardsJS(path: String, timeoutMs: Int) -> String {
         """
+        function findCards(node, depth) {
+          if (!node || depth > 5) { return null; }
+          if (Array.isArray(node)) {
+            if (node.length && node[0] && (node[0].noteCard || node[0].displayTitle || node[0].noteId)) { return node; }
+            for (const item of node) {
+              const hit = findCards(item, depth + 1);
+              if (hit) { return hit; }
+            }
+            return null;
+          }
+          if (typeof node === 'object') {
+            for (const k of Object.keys(node)) {
+              const hit = findCards(node[k], depth + 1);
+              if (hit) { return hit; }
+            }
+          }
+          return null;
+        }
         const deadline = Date.now() + \(timeoutMs);
         let feeds = [];
         while (Date.now() < deadline) {
           const s = window.__INITIAL_STATE__ || {};
           feeds = (s.\(path) && s.\(path).feeds) || [];
+          if (!feeds.length) { feeds = findCards(s, 0) || []; }
           if (feeds.length) { break; }
           await new Promise(function (r) { setTimeout(r, 500); });
         }
