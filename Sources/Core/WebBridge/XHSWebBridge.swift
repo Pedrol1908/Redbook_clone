@@ -117,11 +117,20 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 私有
 
+    /// 等页面加载完成（站点的签名脚本装好之后才能发登录请求）
+    func waitUntilLoaded(timeout: TimeInterval = 8) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !isLoaded && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+    }
+
     // MARK: - 登录（手机号验证码 / 扫码）
 
     /// 发送短信验证码：GET /api/sns/web/v2/login/send_code
     func sendLoginCode(phone: String, zone: String) async -> String {
-        await perform(rawFetchJS(
+        await waitUntilLoaded()
+        return await perform(rawFetchJS(
             path: "/api/sns/web/v2/login/send_code?phone=\(phone)&zone=\(zone)&type=login",
             method: "GET",
             body: nil
@@ -136,12 +145,14 @@ final class XHSWebBridge: NSObject {
 
     /// 创建扫码登录二维码：POST /api/sns/web/v1/login/qrcode/create
     func createLoginQrCode() async -> String {
-        await perform(rawFetchJS(path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: "{}"))
+        await waitUntilLoaded()
+        return await perform(rawFetchJS(path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: "{}"))
     }
 
     /// 轮询二维码状态：GET /api/sns/web/v1/login/qrcode/status
     func pollLoginQrCode(qrId: String) async -> String {
-        await perform(rawFetchJS(
+        await waitUntilLoaded()
+        return await perform(rawFetchJS(
             path: "/api/sns/web/v1/login/qrcode/status?qr_id=\(qrId)",
             method: "GET",
             body: nil
@@ -150,7 +161,8 @@ final class XHSWebBridge: NSObject {
 
     /// 当前登录用户：GET /api/sns/web/v2/user/me
     func fetchMe() async -> String {
-        await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
+        await waitUntilLoaded()
+        return await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
     }
 
     @discardableResult
