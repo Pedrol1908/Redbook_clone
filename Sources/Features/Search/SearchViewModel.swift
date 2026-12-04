@@ -16,8 +16,7 @@ final class SearchViewModel {
         errorText = nil
         telemetry.track(TrackEvent(pointId: TrackPoint.searchSubmit, moduleId: TrackModule.search, extra: ["keyword": query]))
         do {
-            let page = try await repository.search(keyword: query, page: 1)
-            notes = page.notes
+            notes = try await repository.search(keyword: query, page: 1)
             if !history.contains(query) {
                 history.insert(query, at: 0)
                 if history.count > 10 { history.removeLast() }

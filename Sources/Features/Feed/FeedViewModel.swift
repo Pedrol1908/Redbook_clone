@@ -16,8 +16,7 @@ final class FeedViewModel {
         isLoading = true
         errorText = nil
         do {
-            let page = try await repository.search(keyword: keyword, page: 1)
-            notes = page.notes
+            notes = try await repository.search(keyword: keyword, page: 1)
             hasLoadedOnce = true
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
