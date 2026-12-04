@@ -3,6 +3,7 @@ import SwiftUI
 struct ProfileView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var showWebSource = false
+    @State private var showLogin = false
 
     var body: some View {
         @Bindable var settings = environment.settings
@@ -20,11 +21,13 @@ struct ProfileView: View {
                         .foregroundStyle(Theme.Color.secondaryText)
                 }
 
-                Section("小红书网页数据源") {
-                    Button("打开网页并登录") { showWebSource = true }
-                    Text("借官方网页的登录态与签名取数据：先在网页里登录小红书账号，再用底部按钮验证首页 / 搜索 / 详情 / 评论能否取到。")
+                Section("小红书账号") {
+                    Button("登录小红书") { showLogin = true }
+                    Text("手机号验证码登录或小红书 App 扫码登录；登录后借官方网页的登录态与签名取数据。")
                         .font(Theme.Typography.meta)
                         .foregroundStyle(Theme.Color.secondaryText)
+                    Button("调试：网页数据源探针") { showWebSource = true }
+                        .font(Theme.Typography.meta)
                 }
 
                 Section("外观") {
@@ -50,6 +53,9 @@ struct ProfileView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showWebSource) {
                 WebSourceView()
+            }
+            .sheet(isPresented: $showLogin) {
+                LoginView()
             }
         }
     }

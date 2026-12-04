@@ -117,12 +117,74 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 私有
 
-    private func perform(_ js: String) async {
+    // MARK: - 登录（手机号验证码 / 扫码）
+
+    /// 发送短信验证码：GET /api/sns/web/v2/login/send_code
+    func sendLoginCode(phone: String, zone: String) async -> String {
+        await perform(rawFetchJS(
+            path: "/api/sns/web/v2/login/send_code?phone=\(phone)&zone=\(zone)&type=login",
+            method: "GET",
+            body: nil
+        ))
+    }
+
+    /// 验证码登录：POST /api/sns/web/v2/login/code
+    func loginWithCode(phone: String, code: String, zone: String) async -> String {
+        let body = "{\"phone\":\"\(phone)\",\"code\":\"\(code)\",\"zone\":\"\(zone)\",\"type\":\"login\"}"
+        return await perform(rawFetchJS(path: "/api/sns/web/v2/login/code", method: "POST", body: body))
+    }
+
+    /// 创建扫码登录二维码：POST /api/sns/web/v1/login/qrcode/create
+    func createLoginQrCode() async -> String {
+        await perform(rawFetchJS(path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: "{}"))
+    }
+
+    /// 轮询二维码状态：GET /api/sns/web/v1/login/qrcode/status
+    func pollLoginQrCode(qrId: String) async -> String {
+        await perform(rawFetchJS(
+            path: "/api/sns/web/v1/login/qrcode/status?qr_id=\(qrId)",
+            method: "GET",
+            body: nil
+        ))
+    }
+
+    /// 当前登录用户：GET /api/sns/web/v2/user/me
+    func fetchMe() async -> String {
+        await perform(rawFetchJS(path: "/api/sns/web/v2/user/me", method: "GET", body: nil))
+    }
+
+    @discardableResult
+    private func perform(_ js: String) async -> String {
         isBusy = true
         lastResult = "运行中…"
         let result = await run(js)
         lastResult = result
         isBusy = false
+        return result
+    }
+
+    /// 返回原始响应文本（登录类接口要看 code/msg/data）
+    private func rawFetchJS(path: String, method: String, body: String?) -> String {
+        let bodyLiteral = body.map { "'\($0)'" } ?? "undefined"
+        return """
+        (async () => {
+          try {
+            const res = await fetch('\(path)', {
+              method: '\(method)',
+              headers: {
+                'Content-Type': 'application/json;charset=UTF-8',
+                'Accept': 'application/json, text/plain, */*'
+              },
+              body: \(bodyLiteral),
+              credentials: 'include'
+            });
+            const text = await res.text();
+            return JSON.stringify({ status: res.status, text: text.slice(0, 4000) });
+          } catch (e) {
+            return JSON.stringify({ error: String(e) });
+          }
+        })()
+        """
     }
 
     private func fetchJS(path: String, method: String, body: String?) -> String {
