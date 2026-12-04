@@ -188,7 +188,9 @@ final class XHSWebBridge: NSObject {
         """
     }
 
-    /// 搜索联想：加载搜索页，读站点状态里的 suggestions / hintWord
+    /// 搜索联想：加载搜索页，读站点状态里的 suggestions / hintWord。
+    /// 字段名做了多候选兜底（keyword/name/text/word/suggest/content/title/value），
+    /// 取不到就返回空数组，不猜结构。
     func readSearchSuggestions(keyword: String) async -> String {
         let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
         guard await loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)") else {
@@ -197,16 +199,25 @@ final class XHSWebBridge: NSObject {
         return await perform("""
         const s = window.__INITIAL_STATE__ || {};
         const search = s.search || {};
-        const list = search.suggestions || [];
-        const words = list.map(function (item) {
-          return (item && (item.keyword || item.name || item.text || item.word)) || '';
-        }).filter(function (w) { return !!w; });
-        if (!words.length && search.hintWord) { words.push(search.hintWord); }
+        const raw = search.suggestions || search.suggestionList || search.suggest || [];
+        const list = Array.isArray(raw) ? raw : (raw.list || raw.items || raw.data || []);
+        const words = [];
+        for (const item of list) {
+          if (typeof item === 'string') { words.push(item); continue; }
+          if (!item || typeof item !== 'object') { continue; }
+          const t = item.keyword || item.name || item.text || item.word || item.suggest
+            || item.content || item.title || item.value;
+          if (typeof t === 'string' && t.trim()) { words.push(t.trim()); }
+        }
+        if (!words.length && typeof search.hintWord === 'string' && search.hintWord.trim()) {
+          words.push(search.hintWord.trim());
+        }
         return JSON.stringify(words);
         """)
     }
 
-    /// 评论区：先滚几次触发懒加载，再读状态里的评论列表
+    /// 评论区：先滚几次触发懒加载，再读状态里的评论列表。
+    /// 列表与游标字段都做了多候选兜底，取不到就返回空列表。
     func readCommentsJSON(scrollTimes: Int = 3) async -> String {
         await perform("""
         for (let i = 0; i < \(scrollTimes); i++) {
@@ -218,12 +229,19 @@ final class XHSWebBridge: NSObject {
         const map = note.noteDetailMap || {};
         const first = Object.values(map)[0];
         const noteObj = first ? (first.note || first) : {};
-        const comments = noteObj.comments || note.comments || {};
-        const list = (comments.list || comments.comments || comments) || [];
+        const comments = noteObj.comments || note.comments || (first && first.comments) || {};
+        let list = [];
+        if (Array.isArray(comments)) {
+          list = comments;
+        } else {
+          list = comments.list || comments.comments || comments.items || comments.data || [];
+        }
+        const cursor = comments.cursor || comments.nextCursor || comments.next_cursor
+          || comments.pageToken || comments.page_token || null;
         return JSON.stringify({
           list: Array.isArray(list) ? list : [],
-          cursor: comments.cursor || null,
-          hasMore: !!comments.hasMore
+          cursor: cursor,
+          hasMore: !!(comments.hasMore || comments.has_more || cursor)
         });
         """)
     }

@@ -1,15 +1,16 @@
+import Photos
 import SwiftUI
 import UIKit
 
 /// 详情页顶部图集：分页 TabView + 页码指示。
-/// 单张图支持双指缩放、双击放大、长按保存到相册。
+/// 单张图支持双指缩放、双击放大、长按保存到相册（保存前先申请相册权限）。
 struct MediaCarousel: View {
     let images: [URL]
     let fallback: URL?
     var aspectRatio: CGFloat = 0.75
 
     @State private var index = 0
-    @State private var savedToast = false
+    @State private var toastText: String?
 
     private var items: [URL] {
         images.isEmpty ? [fallback].compactMap { $0 } : images
@@ -19,11 +20,11 @@ struct MediaCarousel: View {
         ZStack(alignment: .bottom) {
             TabView(selection: $index) {
                 ForEach(Array(items.enumerated()), id: \.offset) { pair in
-                    ZoomableImage(url: pair.element) {
-                        withAnimation { savedToast = true }
+                    ZoomableImage(url: pair.element) { saved in
+                        withAnimation { toastText = saved ? "已保存到相册" : "未获得相册权限" }
                         Task {
-                            try? await Task.sleep(nanoseconds: 1_500_000_000)
-                            withAnimation { savedToast = false }
+                            try? await Task.sleep(nanoseconds: 1_600_000_000)
+                            withAnimation { toastText = nil }
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -46,8 +47,8 @@ struct MediaCarousel: View {
             }
         }
         .overlay(alignment: .top) {
-            if savedToast {
-                Text("已保存到相册")
+            if let toastText {
+                Text(toastText)
                     .font(Theme.Typography.meta)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
@@ -62,7 +63,8 @@ struct MediaCarousel: View {
 /// 单张图片：双指缩放、双击放大、长按保存
 struct ZoomableImage: View {
     let url: URL?
-    var onSaved: () -> Void = {}
+    /// 保存回调：true = 已保存，false = 没权限或失败
+    var onSaved: (Bool) -> Void = { _ in }
 
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
@@ -122,13 +124,24 @@ struct ZoomableImage: View {
     }
 
     private func save() {
-        guard let url else { return }
+        guard let url else {
+            onSaved(false)
+            return
+        }
         Task {
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                await MainActor.run { onSaved(false) }
+                return
+            }
             guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return }
+                  let image = UIImage(data: data) else {
+                await MainActor.run { onSaved(false) }
+                return
+            }
             await MainActor.run {
                 UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
-                onSaved()
+                onSaved(true)
             }
         }
     }
