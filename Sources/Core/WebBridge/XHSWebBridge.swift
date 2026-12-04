@@ -167,7 +167,7 @@ final class XHSWebBridge: NSObject {
       window.__xhsCaptured = window.__xhsCaptured || [];
       function keep(url, text) {
         try {
-          if (!/\/api\/sns\/web\//.test(url || '')) { return; }
+          if (!/\\/api\\/sns\\/web\\//.test(url || '')) { return; }
           if (window.__xhsCaptured.length > 20) { window.__xhsCaptured.shift(); }
           window.__xhsCaptured.push({ url: String(url), body: String(text || '').slice(0, 300000) });
         } catch (e) {}
