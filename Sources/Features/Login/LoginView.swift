@@ -16,7 +16,7 @@ struct LoginView: View {
     @State private var avatarURL: URL?
     @State private var isLoggedIn = false
 
-    private enum Step { case account, phone, qr, web }
+    private enum Step: Equatable { case account, phone, qr, web }
 
     private var bridge: XHSWebBridge { environment.webBridge }
 
@@ -56,6 +56,11 @@ struct LoginView: View {
         }
         .task {
             await refreshAccount()
+        }
+        .onChange(of: step) { _, newValue in
+            if newValue == .web {
+                bridge.load("https://www.xiaohongshu.com/login")
+            }
         }
         .onDisappear {
             bridge.detach()
@@ -274,13 +279,42 @@ struct LoginView: View {
                             .font(.system(size: 14))
                             .foregroundStyle(model.canSendCode ? brandRed : Color(.tertiaryLabel))
                     }
-                    .disabled(!model.canSendCode)
                 }
                 .padding(.vertical, 16)
                 Divider()
             }
             .padding(.horizontal, 28)
             .padding(.top, 30)
+
+            if model.phone.count < 11 {
+                Text("请输入 11 位手机号（当前 \(model.phone.count) 位）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+            }
+
+            HStack {
+                Text(bridge.isLoaded ? "网页内核：已加载" : "网页内核：加载中…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                Spacer()
+                Button("重载内核") { bridge.load() }
+                    .font(.system(size: 11))
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 10)
+
+            if !model.lastRaw.isEmpty {
+                ScrollView {
+                    Text(model.lastRaw)
+                        .font(.system(size: 10, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 90)
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+            }
 
             Button {
                 Task {
@@ -300,6 +334,14 @@ struct LoginView: View {
             .disabled(!model.canLogin)
             .padding(.horizontal, 28)
             .padding(.top, 28)
+
+            if let successText = model.successText {
+                Text(successText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 12)
+            }
 
             if let errorText = model.errorText {
                 Text(errorText)

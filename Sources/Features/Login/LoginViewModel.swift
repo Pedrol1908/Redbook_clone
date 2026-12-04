@@ -12,6 +12,9 @@ final class LoginViewModel {
     var isSending = false
     var isLoggingIn = false
     var errorText: String?
+    var successText: String?
+    /// 最近一次接口原始返回，界面上直接显示，方便定位问题
+    var lastRaw = ""
     var agreed = false
 
     var qrContent: String?
@@ -27,32 +30,52 @@ final class LoginViewModel {
     // MARK: - 手机号验证码
 
     func sendCode(bridge: XHSWebBridge) async {
-        guard canSendCode else { return }
-        isSending = true
+        guard !isSending else { return }
         errorText = nil
+        successText = nil
+        guard phone.count >= 11 else {
+            errorText = "请输入 11 位手机号（当前 \(phone.count) 位）"
+            return
+        }
+        guard countdown == 0 else {
+            errorText = "请等 \(countdown) 秒后再试"
+            return
+        }
+        isSending = true
         let raw = await bridge.sendLoginCode(phone: phone, zone: zone)
         isSending = false
+        lastRaw = String(raw.prefix(600))
         let parsed = Self.parse(raw)
         if let parsed, parsed.status == 200, Self.businessCode(parsed.text) == 0 {
             startCountdown()
-            errorText = nil
+            successText = "验证码已发送"
         } else {
-            errorText = "发送失败：" + (parsed?.text.prefix(240) ?? raw.prefix(240))
+            errorText = "发送失败（HTTP \(parsed?.status ?? -1)）：" + (parsed?.text.prefix(200) ?? raw.prefix(200))
         }
     }
 
     func login(bridge: XHSWebBridge) async -> Bool {
-        guard canLogin else { return false }
-        isLoggingIn = true
+        guard !isLoggingIn else { return false }
         errorText = nil
+        successText = nil
+        guard phone.count >= 11 else {
+            errorText = "请输入 11 位手机号（当前 \(phone.count) 位）"
+            return false
+        }
+        guard code.count >= 4 else {
+            errorText = "请输入验证码（当前 \(code.count) 位）"
+            return false
+        }
+        isLoggingIn = true
         let raw = await bridge.loginWithCode(phone: phone, code: code, zone: zone)
         isLoggingIn = false
+        lastRaw = String(raw.prefix(600))
         let parsed = Self.parse(raw)
         if let parsed, parsed.status == 200, Self.businessCode(parsed.text) == 0 {
-            errorText = nil
+            successText = "登录成功"
             return true
         }
-        errorText = "登录失败：" + (parsed?.text.prefix(240) ?? raw.prefix(240))
+        errorText = "登录失败（HTTP \(parsed?.status ?? -1)）：" + (parsed?.text.prefix(200) ?? raw.prefix(200))
         return false
     }
 
@@ -73,6 +96,7 @@ final class LoginViewModel {
     func createQr(bridge: XHSWebBridge) async {
         qrStatusText = "正在获取二维码…"
         let raw = await bridge.createLoginQrCode()
+        lastRaw = String(raw.prefix(600))
         let parsed = Self.parse(raw)
         guard let parsed else {
             qrStatusText = "获取失败：" + raw.prefix(200)
@@ -98,6 +122,7 @@ final class LoginViewModel {
         isPollingQr = true
         defer { isPollingQr = false }
         let raw = await bridge.pollLoginQrCode(qrId: qrId)
+        lastRaw = String(raw.prefix(600))
         let parsed = Self.parse(raw)
         guard let parsed else {
             qrStatusText = "轮询失败：" + raw.prefix(160)
