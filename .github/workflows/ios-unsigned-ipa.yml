@@ -16,6 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Stamp build commit
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          /usr/libexec/PlistBuddy -c "Add :BuildCommit string $SHA" Resources/Info.plist 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :BuildCommit $SHA" Resources/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :BuildCommit" Resources/Info.plist
+
       - name: Select newest Xcode
         run: |
           latest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort | tail -1)

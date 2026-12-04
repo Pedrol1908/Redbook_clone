@@ -18,8 +18,7 @@ xcodegen generate              # 生成 XHSClone.xcodeproj
 open XHSClone.xcodeproj
 ```
 
-**没有 Mac：** 用 GitHub Actions 的 macOS runner 出未签名 ipa，再到 Windows 上签名装机。
-工程里已配好 `.github/workflows/ios-unsigned-ipa.yml`，完整流程见 `Docs/build-without-mac.md`。
+**没有 Mac：** 四条路线，见 `Docs/build-without-mac.md`。默认走 GitHub Actions 出未签名 ipa（`.github/workflows/ios-unsigned-ipa.yml` 已配好），签名装机二选一：Windows + Sideloadly，或在 iPhone 上用 Minis（iSH）的 `ios-dev` skill 本机直签直装（不需要数据线）。
 
 默认 `AppSettings.useFixtures = true`，直接跑起来看到的是 `Resources/Fixtures` 里的样例数据，不消耗接口额度。
 要接真实数据：部署 `Tools/relay-worker.js`，把 `Resources/Info.plist` 的 `RelayBaseURL` 改成你的 Worker 域名，然后在「我 → 数据源」里关掉样例数据。

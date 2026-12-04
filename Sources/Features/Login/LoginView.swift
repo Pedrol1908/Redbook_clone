@@ -275,7 +275,7 @@ struct LoginView: View {
                     Button {
                         Task { await model.sendCode(bridge: bridge) }
                     } label: {
-                        Text(model.countdown > 0 ? "重新发送(\(model.countdown)s)" : "获取验证码")
+                        Text(model.isSending ? "发送中…" : (model.countdown > 0 ? "重新发送(\(model.countdown)s)" : "获取验证码"))
                             .font(.system(size: 14))
                             .foregroundStyle(model.canSendCode ? brandRed : Color(.tertiaryLabel))
                     }
@@ -373,7 +373,47 @@ struct LoginView: View {
             .padding(.bottom, 28)
         }
         .background(Color(.systemBackground))
+        .safeAreaInset(edge: .top) {
+            statusBanner
+        }
     }
+
+    // MARK: - 顶部状态条（永远可见，键盘弹起也不被挡）
+
+    private var statusBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(bannerTitle)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(bannerIsError ? Color.red : Color.green)
+            if !model.lastRaw.isEmpty {
+                Text(model.lastRaw)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(5)
+                    .textSelection(.enabled)
+            }
+            Text("build \(Self.buildTag)")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(Color(.tertiaryLabel))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private var bannerTitle: String {
+        if let errorText = model.errorText { return errorText }
+        if let successText = model.successText { return successText }
+        if model.isSending { return "发送中…" }
+        if model.isLoggingIn { return "登录中…" }
+        if model.phone.count < 11 { return "请输入 11 位手机号（当前 \(model.phone.count) 位）" }
+        return "填好手机号后点「获取验证码」"
+    }
+
+    private var bannerIsError: Bool { model.errorText != nil }
+
+    static let buildTag: String = Bundle.main.object(forInfoDictionaryKey: "BuildCommit") as? String ?? "-"
 
     // MARK: - 扫码登录
 
