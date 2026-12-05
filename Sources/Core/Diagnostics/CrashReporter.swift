@@ -1,43 +1,31 @@
-import Darwin
 import Foundation
 
-/// 崩溃留痕：把未捕获异常与信号写进 Caches，设置页的「WebView 资源占用」里能看到。
-/// 设备上闪退时没有 Xcode，这一份日志是唯一能定位的证据。
+/// 崩溃留痕：把未捕获的 Objective-C 异常和启动阶段打点写进 Documents。
+/// 放在 Documents 是为了 App 起不来时也能从「文件」App / Finder 里把日志取出来。
 enum CrashReporter {
     private static let fileName = "xhsclone-crash.log"
-    private static let signals: [Int32] = [SIGILL, SIGABRT, SIGSEGV, SIGBUS, SIGTRAP, SIGFPE]
+    private static let maxBytes = 256 * 1024
 
     static var logURL: URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent(fileName)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent(fileName)
     }
 
     static func install() {
+        // 只接管 Objective-C 异常。
+        // 绝对不要装 SIGSEGV / SIGBUS / SIGILL / SIGTRAP 处理器：
+        // WebKit 的 JavaScriptCore 靠这些信号处理 JIT 的 guard page，一旦被覆盖，
+        // 隐藏 WebView 一加载页面就会崩 —— 表现就是「一打开就闪退」。
         NSSetUncaughtExceptionHandler { exception in
             let stack = exception.callStackSymbols.joined(separator: "\n")
             CrashReporter.write("未捕获异常 \(exception.name.rawValue): \(exception.reason ?? "")\n\(stack)")
         }
-        for sig in signals {
-            signal(sig, handle)
-        }
+        trimIfNeeded()
     }
 
-    private static let handle: @convention(c) (Int32) -> Void = { sig in
-        var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
-        let count = backtrace(&frames, 64)
-        var stack = ""
-        if let symbols = backtrace_symbols(&frames, count) {
-            for index in 0..<Int(count) {
-                if let symbol = symbols[index] {
-                    stack += String(cString: symbol)
-                    stack += "\n"
-                }
-            }
-            free(symbols)
-        }
-        CrashReporter.write("信号 \(sig)\n\(stack)")
-        signal(sig, SIG_DFL)
-        raise(sig)
+    /// 启动阶段打点：崩了以后看最后一条就知道卡在哪一步
+    static func mark(_ text: String) {
+        write("· " + text)
     }
 
     static func write(_ text: String) {
@@ -59,5 +47,12 @@ enum CrashReporter {
 
     static func clear() {
         try? FileManager.default.removeItem(at: logURL)
+    }
+
+    private static func trimIfNeeded() {
+        let url = logURL
+        guard let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
+              size > maxBytes else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }

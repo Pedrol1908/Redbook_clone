@@ -39,6 +39,7 @@ final class AppEnvironment {
         self.savedAccounts = AccountVault.list()
         self.currentAccountId = AccountVault.current()
         self.repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
+        CrashReporter.mark("env init done, accounts=\(self.savedAccounts.count)")
 
         // 桥不关心 cookie 存哪儿：启动时问环境要，页面变化时交给环境落盘
         webBridge.cookieProvider = { [weak self] in
@@ -96,8 +97,11 @@ final class AppEnvironment {
         guard !isBootstrapping else { return }
         isBootstrapping = true
         defer { isBootstrapping = false }
+        CrashReporter.mark("bootstrap start")
         _ = await webBridge.waitUntilMounted(timeout: 6)
+        CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
         await refreshAccount(reloadPage: false)
+        CrashReporter.mark("bootstrap done, loggedIn=\(account?.isLoggedIn ?? false)")
     }
 
     /// 读登录态与账号信息；reloadPage 时先把官方首页重新加载一遍。

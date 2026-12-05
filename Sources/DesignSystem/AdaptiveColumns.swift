@@ -9,12 +9,24 @@ enum AdaptiveColumns {
     }
 }
 
+private struct WidthPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 extension View {
-    /// 把可用宽度报上去（瀑布流据此算列数）。用 onGeometryChange，不额外插视图，避免布局环。
+    /// 把可用宽度报上去（瀑布流据此算列数）。
+    /// 用 PreferenceKey + onPreferenceChange：在布局结束后才回调，不在布局过程中改状态。
     func reportWidth(_ handler: @escaping (CGFloat) -> Void) -> some View {
-        onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { newValue in
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: WidthPreferenceKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(WidthPreferenceKey.self) { newValue in
+            guard newValue > 0 else { return }
             handler(newValue)
         }
     }

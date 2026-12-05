@@ -49,6 +49,9 @@ struct RootTabView: View {
                     .allowsHitTesting(false)
             }
         }
+        .onAppear {
+            CrashReporter.mark("root appear")
+        }
         .task {
             guard !isUITest else { return }
             await environment.bootstrap()
