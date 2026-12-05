@@ -13,6 +13,9 @@ struct Note: Identifiable, Hashable {
     let isVideo: Bool
     /// 作者 userId（DOM 卡片从作者链接里取）
     var authorId: String = ""
+    /// 地点标签（官方卡片左下角那个「📍全球数贸中心 961m」）
+    var poiName: String = ""
+    var poiDistance: String = ""
 }
 
 struct NoteDetail: Identifiable {
@@ -96,6 +99,11 @@ extension Note {
         let interact = card.first("interactInfo")
         self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount", "likes") ?? card.first("likedCount", "likeCount", "likes"))
         self.isVideo = card.first("type")?.stringValue == "video"
+        let poi = card.first("poi", "location", "poiInfo") ?? .null
+        self.poiName = poi.first("name", "poiName", "title")?.stringValue
+            ?? card.first("poiName")?.stringValue ?? ""
+        self.poiDistance = poi.first("distance", "distanceText")?.stringValue
+            ?? card.first("poiDistance")?.stringValue ?? ""
     }
 }
 

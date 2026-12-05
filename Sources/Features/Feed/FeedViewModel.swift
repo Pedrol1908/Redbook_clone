@@ -2,12 +2,24 @@ import Foundation
 import Observation
 
 enum FeedChannel: String, CaseIterable, Hashable {
-    case recommend, following
+    case following, recommend, city
 
     var title: String {
         switch self {
-        case .recommend: return "推荐"
         case .following: return "关注"
+        case .recommend: return "发现"
+        case .city: return "同城"
+        }
+    }
+}
+
+enum ChannelScope: String, CaseIterable, Hashable {
+    case all, nearby
+
+    var title: String {
+        switch self {
+        case .all: return "全城"
+        case .nearby: return "附近"
         }
     }
 }
@@ -23,6 +35,7 @@ final class FeedViewModel {
     /// 官方首页顶部频道（推荐 / 穿搭 / 美食 …）
     var channels: [String] = []
     var selectedChannel: String = "推荐"
+    var scope: ChannelScope = .all
     /// 「不感兴趣」的笔记，本地过滤
     var hidden: Set<String> = []
 
@@ -75,6 +88,27 @@ final class FeedViewModel {
             hasLoadedOnce = true
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    /// 同城：官方首页有同城频道就用它，没有就回落推荐
+    func loadCity(client: WebViewClient, cityName: String) async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorText = nil
+        do {
+            let page = try await client.channelFeed(name: cityName)
+            notes = page.notes
+            hasLoadedOnce = true
+        } catch {
+            do {
+                let page = try await client.channelFeed(name: "同城")
+                notes = page.notes
+                hasLoadedOnce = true
+            } catch {
+                errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
         isLoading = false
     }

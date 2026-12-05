@@ -15,35 +15,28 @@ struct RootTabView: View {
     var body: some View {
         @Bindable var env = environment
 
-        ZStack {
+        ZStack(alignment: .bottom) {
             TabView(selection: $env.selectedTab) {
                 Tab("首页", systemImage: "house", value: AppTab.feed) {
                     FeedView()
                 }
-
                 Tab("搜索", systemImage: "magnifyingglass", value: AppTab.search) {
                     SearchView()
                 }
-
                 Tab("发布", systemImage: "plus.circle", value: AppTab.compose) {
                     ComposeView()
                 }
-
                 Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
                     InboxView()
                 }
-                .badge(environment.unreadCount)
-
                 Tab("我", systemImage: "person", value: AppTab.profile) {
                     ProfileView()
                 }
             }
-            .tabBarMinimizeBehavior(.onScrollDown)
-            .tabViewStyle(.sidebarAdaptable)
+            .toolbar(.hidden, for: .tabBar)
 
             if mountWebView && !isUITest && !environment.safeMode {
-                // 必须给正常视口：1×1 的 WebView 会让官方页面的懒加载 / 无限滚动失效，
-                // 表现就是「加载不出帖子」「刷新不出新帖」「评论读不到」。
+                // 必须给正常视口：1×1 会让官方页面的懒加载与无限滚动失效
                 WebViewHost(bridge: environment.webBridge)
                     .frame(width: 390, height: 844)
                     .opacity(0.01)
@@ -51,15 +44,15 @@ struct RootTabView: View {
                     .clipped()
                     .accessibilityHidden(true)
             }
+
+            dock
         }
         .overlay(alignment: .top) {
             if environment.safeMode {
                 safeModeBanner
             }
         }
-        .onAppear {
-            CrashReporter.mark("root appear")
-        }
+        .onAppear { CrashReporter.mark("root appear") }
         .task {
             guard !isUITest else { return }
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -81,6 +74,66 @@ struct RootTabView: View {
             guard tab == .inbox else { return }
             Task { await environment.refreshUnread() }
         }
+    }
+
+    // MARK: - 悬浮 Dock：胶囊（4 个入口）+ 右侧独立圆形搜索
+    // 距底部的距离沿用系统 TabBar 的观感，没有再往下压。
+
+    private struct DockItem {
+        let tab: AppTab
+        let icon: String
+        let label: String
+    }
+
+    private var dockItems: [DockItem] {
+        [
+            DockItem(tab: .feed, icon: "house", label: "首页"),
+            DockItem(tab: .compose, icon: "plus.circle", label: "发布"),
+            DockItem(tab: .inbox, icon: "bubble.left", label: "消息"),
+            DockItem(tab: .profile, icon: "person", label: "我")
+        ]
+    }
+
+    private var dock: some View {
+        @Bindable var env = environment
+
+        return HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(dockItems, id: \.label) { item in
+                    Button {
+                        env.selectedTab = item.tab
+                        Haptics.selection()
+                    } label: {
+                        Image(systemName: env.selectedTab == item.tab ? item.icon + ".fill" : item.icon)
+                            .font(.system(size: 19, weight: .regular))
+                            .foregroundStyle(env.selectedTab == item.tab ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.label)
+                }
+            }
+            .padding(.horizontal, 6)
+            .glassEffect(.regular, in: Capsule())
+
+            Button {
+                env.selectedTab = .search
+                Haptics.selection()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(env.selectedTab == .search ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                    .frame(width: 52, height: 52)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular, in: Circle())
+            .accessibilityLabel("搜索")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
     }
 
     private var safeModeBanner: some View {

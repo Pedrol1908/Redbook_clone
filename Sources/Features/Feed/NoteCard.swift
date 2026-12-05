@@ -5,19 +5,42 @@ struct NoteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .bottomLeading) {
                 RemoteImage(url: note.coverURL, maxPixel: 540)
                     .frame(maxWidth: .infinity)
                     .aspectRatio(note.aspectRatio, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
 
+                // 地点标签：官方卡片左下角那个胶囊
+                if !note.poiName.isEmpty {
+                    HStack(spacing: 3) {
+                        Image(systemName: "mappin.circle.fill")
+                            .font(.system(size: 9))
+                        Text(note.poiName)
+                            .font(Theme.Typography.meta)
+                            .lineLimit(1)
+                        if !note.poiDistance.isEmpty {
+                            Text(note.poiDistance)
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.38), in: Capsule())
+                    .padding(8)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                // 视频角标在右上角
                 if note.isVideo {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(6)
+                        .padding(5)
                         .background(.black.opacity(0.35), in: Circle())
-                        .padding(6)
+                        .padding(8)
                 }
             }
 

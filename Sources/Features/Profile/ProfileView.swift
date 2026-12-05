@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「我」：当前登录账号的细节 + 赞过 / 收藏 / 浏览历史入口。设置入口在右上角。
+/// 「我」：账号细节 + 四 Tab（笔记 / 评论 / 收藏 / 赞过）+ 三张功能卡。
 struct ProfileView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var showLogin = false
@@ -8,6 +8,21 @@ struct ProfileView: View {
     @State private var myNotes: [Note] = []
     @State private var notesError: String?
     @State private var columns = 2
+    @State private var tab: ProfileTab = .note
+    @State private var localEntries: [InteractionEntry] = []
+
+    private enum ProfileTab: String, CaseIterable, Hashable {
+        case note, comment, collect, liked
+
+        var title: String {
+            switch self {
+            case .note: return "笔记"
+            case .comment: return "评论"
+            case .collect: return "收藏"
+            case .liked: return "赞过"
+            }
+        }
+    }
 
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
@@ -20,16 +35,16 @@ struct ProfileView: View {
                         header(account)
                         stats(account)
                         if !account.desc.isEmpty { descBlock(account) }
-                        infoSection(account)
-                        shortcutSection
-                        notesSection
+                        shortcutCards
+                        tabBar
+                        tabContent
                     } else {
                         guestBlock
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.top, Theme.Spacing.s)
-                .padding(.bottom, Theme.Spacing.xl)
+                .padding(.bottom, 130)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
@@ -60,16 +75,38 @@ struct ProfileView: View {
             .refreshable {
                 await environment.refreshAccount(reloadPage: true)
                 await loadMyNotes()
+                reloadLocal()
             }
             .task {
                 if environment.account == nil {
                     await environment.refreshAccount(reloadPage: false)
                 }
                 await loadMyNotes()
+                reloadLocal()
+            }
+            .onChange(of: tab) { _, newValue in
+                Haptics.selection()
+                reloadLocal()
+                if newValue == .note && myNotes.isEmpty {
+                    Task { await loadMyNotes() }
+                }
             }
             .sheet(isPresented: $showLogin) { LoginView() }
         }
     }
+
+    private func reloadLocal() {
+        switch tab {
+        case .collect:
+            localEntries = InteractionLog.shared.list(.collected)
+        case .liked:
+            localEntries = InteractionLog.shared.list(.liked)
+        default:
+            localEntries = []
+        }
+    }
+
+    // MARK: - 头部
 
     private func header(_ account: XHSAccount) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.m) {
@@ -154,81 +191,73 @@ struct ProfileView: View {
         .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
-    private func infoSection(_ account: XHSAccount) -> some View {
-        VStack(spacing: 0) {
-            infoRow("用户 ID", account.userId.isEmpty ? "—" : account.userId)
-            Divider()
-            infoRow("数据源", environment.settings.useWebSource ? "官方网页" : (environment.settings.useFixtures ? "本地样例" : "中转服务"))
-            Divider()
-            infoRow("登录态", "已登录（cookie 存钥匙串）")
-        }
-        .padding(.horizontal, Theme.Spacing.m)
-        .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-    }
+    // MARK: - 三张功能卡
 
-    private func infoRow(_ title: String, _ value: String) -> some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Text(title)
-                .font(Theme.Typography.body)
-                .foregroundStyle(Theme.Color.primaryText)
-            Spacer(minLength: 0)
-            Text(value)
-                .font(Theme.Typography.meta)
-                .foregroundStyle(Theme.Color.secondaryText)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.vertical, 10)
-    }
-
-    private var shortcutSection: some View {
+    private var shortcutCards: some View {
         HStack(spacing: Theme.Spacing.s) {
-            shortcut("赞过", icon: "heart", kind: .liked)
-            shortcut("收藏", icon: "star", kind: .collected)
-            shortcut("浏览历史", icon: "clock.arrow.circlepath", kind: .history)
+            shortcutCard("浏览记录", subtitle: "看过的笔记", icon: "clock.arrow.circlepath", kind: .history)
+            shortcutCard("我的收藏", subtitle: "收藏的笔记", icon: "star", kind: .collected)
+            shortcutCard("赞过", subtitle: "点过爱心", icon: "heart", kind: .liked)
         }
     }
 
-    private func shortcut(_ title: String, icon: String, kind: InteractionLog.Kind) -> some View {
+    private func shortcutCard(_ title: String, subtitle: String, icon: String, kind: InteractionLog.Kind) -> some View {
         NavigationLink {
             CollectionListView(kind: kind)
         } label: {
-            VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 18))
+                    .font(.system(size: 16))
                     .foregroundStyle(Theme.Color.primaryText)
                 Text(title)
-                    .font(Theme.Typography.meta)
+                    .font(Theme.Typography.scaled(13, weight: .medium, relativeTo: .footnote))
                     .foregroundStyle(Theme.Color.primaryText)
+                Text(subtitle)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+                    .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Spacing.m)
             .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
     }
 
-    private var notesSection: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            HStack {
-                Text("我的笔记")
-                    .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .headline))
-                    .foregroundStyle(Theme.Color.primaryText)
-                Spacer()
-                if isLoadingNotes {
-                    ProgressView().controlSize(.small)
-                }
-            }
+    // MARK: - 四 Tab
 
-            if let notesError {
-                Text(notesError)
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-            } else if myNotes.isEmpty && !isLoadingNotes {
-                Text("主页没有读到公开笔记（可能仅自己可见，或页面结构与首页不同）")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
+    private var tabBar: some View {
+        HStack(spacing: 24) {
+            ForEach(ProfileTab.allCases, id: \.self) { item in
+                Button {
+                    tab = item
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(item.title)
+                            .font(Theme.Typography.scaled(15, weight: tab == item ? .semibold : .regular, relativeTo: .subheadline))
+                            .foregroundStyle(tab == item ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                        Capsule()
+                            .fill(tab == item ? Theme.Color.accent : Color.clear)
+                            .frame(width: 16, height: 2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+            }
+            Spacer()
+        }
+        .padding(.top, Theme.Spacing.s)
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch tab {
+        case .note:
+            if isLoadingNotes {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+            } else if myNotes.isEmpty {
+                emptyState("发布你的第一篇笔记", subtitle: "主页没有读到公开笔记")
             } else {
                 WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
                     ForEach(myNotes) { note in
@@ -239,7 +268,36 @@ struct ProfileView: View {
                     }
                 }
             }
+        case .comment:
+            emptyState("还没有评论", subtitle: "官方网页版不提供个人评论列表")
+        case .collect, .liked:
+            if localEntries.isEmpty {
+                emptyState(tab == .collect ? "还没有收藏" : "还没有赞过",
+                           subtitle: "在详情页点一下" + (tab == .collect ? "星星" : "爱心") + "就会记在这里")
+            } else {
+                WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
+                    ForEach(localEntries) { entry in
+                        NavigationLink(value: DetailRoute.note(entry.asNote)) {
+                            NoteCard(note: entry.asNote)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
+    }
+
+    private func emptyState(_ title: String, subtitle: String) -> some View {
+        VStack(spacing: 6) {
+            Text(title)
+                .font(Theme.Typography.scaled(15, weight: .medium, relativeTo: .subheadline))
+                .foregroundStyle(Theme.Color.primaryText)
+            Text(subtitle)
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
     }
 
     private func loadMyNotes() async {

@@ -451,6 +451,15 @@ final class XHSWebBridge: NSObject {
             const width = (img && img.naturalWidth) || dw;
             const height = (img && img.naturalHeight) || dh;
             const isVideo = !!sec.querySelector('.play-icon, video');
+            const poiEl = sec.querySelector('.poi, .location, .footer .poi, .card-bottom .location');
+            let poiName = '';
+            let poiDistance = '';
+            if (poiEl) {
+              const text = (poiEl.innerText || '').trim();
+              const parts = text.split(/\s+/);
+              poiName = parts[0] || '';
+              poiDistance = parts.length > 1 ? parts[parts.length - 1] : '';
+            }
             return {
               id: id,
               xsecToken: token,
@@ -460,7 +469,8 @@ final class XHSWebBridge: NSObject {
                 type: isVideo ? 'video' : 'normal',
                 user: { nickname: author, avatar: avatar, userId: authorId },
                 cover: { urlDefault: cover, url: cover, width: width, height: height },
-                interactInfo: { likedCount: likedCount }
+                interactInfo: { likedCount: likedCount },
+                poi: { name: poiName, distance: poiDistance }
               }
             };
           }).filter(function (item) { return !!item.id; });

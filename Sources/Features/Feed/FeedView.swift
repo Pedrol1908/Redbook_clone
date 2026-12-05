@@ -6,31 +6,82 @@ struct FeedView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = FeedViewModel()
     @State private var showLogin = false
+    @State private var showSidebar = false
     @State private var columns = 2
     @State private var path: [DetailRoute] = []
     @State private var toast: String?
     @State private var topNoteId: String?
+    @State private var sheetKind: InteractionLog.Kind?
+    @State private var showSettings = false
+
+    private var cityName: String {
+        let raw = environment.account?.location ?? environment.account?.ipLocation ?? ""
+        if raw.count >= 2 { return String(raw.suffix(2)) }
+        return "同城"
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                        channelBar
-                        content
+            ZStack(alignment: .leading) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                            channelBar
+                            content
+                        }
+                        .padding(.horizontal, Theme.Spacing.m)
+                        .padding(.bottom, 120)
                     }
-                    .padding(.horizontal, Theme.Spacing.m)
-                    .padding(.bottom, Theme.Spacing.xl)
+                    .onAppear {
+                        guard let anchor = topNoteId else { return }
+                        proxy.scrollTo(anchor, anchor: .top)
+                    }
                 }
-                .onAppear {
-                    guard let anchor = topNoteId else { return }
-                    proxy.scrollTo(anchor, anchor: .top)
+
+                if showSidebar {
+                    sidebar
                 }
             }
             .background(Theme.Color.background)
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
-            .navigationTitle("发现")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        withAnimation(.snappy) { showSidebar = true }
+                        Haptics.tap()
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(Theme.Color.primaryText)
+                            .frame(width: 34, height: 34)
+                            .glassEffect(.regular, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("打开侧边栏")
+                }
+
+                ToolbarItem(placement: .principal) {
+                    channelSegments
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        environment.selectedTab = .compose
+                        Haptics.tap()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Theme.Color.primaryText)
+                            .frame(width: 34, height: 34)
+                            .glassEffect(.regular, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("发布")
+                }
+            }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
@@ -51,23 +102,26 @@ struct FeedView: View {
             }
             .onChange(of: model.channel) { _, newValue in
                 Task {
-                    if newValue == .following {
+                    switch newValue {
+                    case .following:
                         await model.loadFollowing(client: environment.webClient)
-                    } else {
+                    case .recommend:
                         await model.load(repository: environment.repository, force: true)
+                    case .city:
+                        await model.loadCity(client: environment.webClient, cityName: cityName)
                     }
                 }
             }
             .sheet(isPresented: $showLogin) { LoginView() }
-            .overlay(alignment: .top) {
-                if model.isLoading && !model.notes.isEmpty {
-                    Text("正在同步最新内容…")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .glassSurface(.chip)
-                        .padding(.top, Theme.Spacing.s)
+            .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
+            .sheet(item: $sheetKind) { kind in
+                NavigationStack {
+                    CollectionListView(kind: kind)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("关闭") { sheetKind = nil }
+                            }
+                        }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -81,8 +135,189 @@ struct FeedView: View {
                         .padding(.bottom, 90)
                 }
             }
+            .overlay(alignment: .top) {
+                if model.isLoading && !model.notes.isEmpty {
+                    Text("正在同步最新内容…")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .glassSurface(.chip)
+                        .padding(.top, Theme.Spacing.s)
+                }
+            }
         }
     }
+
+    // MARK: - 顶部三段
+
+    private var channelSegments: some View {
+        HStack(spacing: 20) {
+            ForEach(FeedChannel.allCases, id: \.self) { item in
+                let title = item == .city ? cityName : item.title
+                Button {
+                    guard model.channel != item else { return }
+                    model.channel = item
+                    Haptics.selection()
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(title)
+                            .font(Theme.Typography.scaled(16, weight: model.channel == item ? .semibold : .regular, relativeTo: .body))
+                            .foregroundStyle(model.channel == item ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                        Capsule()
+                            .fill(model.channel == item ? Theme.Color.accent : Color.clear)
+                            .frame(width: 18, height: 2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+            }
+        }
+    }
+
+    // MARK: - 频道栏
+
+    private var channelBar: some View {
+        HStack(spacing: Theme.Spacing.s) {
+            Menu {
+                ForEach(ChannelScope.allCases, id: \.self) { item in
+                    Button {
+                        model.scope = item
+                        Haptics.selection()
+                        if item == .nearby {
+                            toast = "附近需要定位权限，暂未开放"
+                            clearToastLater()
+                        }
+                    } label: {
+                        if model.scope == item {
+                            Label(item.title, systemImage: "checkmark")
+                        } else {
+                            Text(item.title)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Text(model.scope.title)
+                        .font(Theme.Typography.scaled(14, relativeTo: .subheadline))
+                        .foregroundStyle(Theme.Color.primaryText)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+            }
+            .accessibilityLabel("范围")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(model.channels, id: \.self) { name in
+                        Button {
+                            Haptics.selection()
+                            Task { await model.selectChannel(name, client: environment.webClient) }
+                        } label: {
+                            Text(name)
+                                .font(Theme.Typography.scaled(14, weight: name == model.selectedChannel ? .semibold : .regular, relativeTo: .subheadline))
+                                .foregroundStyle(name == model.selectedChannel ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("频道 " + name)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    // MARK: - 侧边栏
+
+    private var sidebar: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.snappy) { showSidebar = false }
+                }
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Theme.Spacing.m) {
+                    if let avatar = environment.account?.avatarURL {
+                        RemoteImage(url: avatar, maxPixel: 120, showsProgress: false)
+                            .frame(width: 44, height: 44)
+                            .clipShape(Circle())
+                    } else {
+                        Circle().fill(Theme.Color.surface)
+                            .frame(width: 44, height: 44)
+                            .overlay { Image(systemName: "person.fill").foregroundStyle(Theme.Color.secondaryText) }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(environment.account?.nickname.isEmpty == false ? (environment.account?.nickname ?? "") : "未登录")
+                            .font(Theme.Typography.scaled(16, weight: .semibold, relativeTo: .body))
+                            .foregroundStyle(Theme.Color.primaryText)
+                        Text(environment.account?.redId.isEmpty == false ? "小红书号 \(environment.account?.redId ?? "")" : "登录后同步你的数据")
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(Theme.Color.secondaryText)
+                    }
+                    Spacer()
+                }
+                .padding(Theme.Spacing.l)
+
+                Divider()
+
+                sidebarRow("浏览记录", icon: "clock.arrow.circlepath") { sheetKind = .history }
+                sidebarRow("我的收藏", icon: "star") { sheetKind = .collected }
+                sidebarRow("赞过", icon: "heart") { sheetKind = .liked }
+                sidebarRow("我的草稿", icon: "doc.text") {
+                    showSidebar = false
+                    environment.selectedTab = .compose
+                }
+
+                Divider().padding(.vertical, Theme.Spacing.s)
+
+                sidebarRow("设置", icon: "gearshape") { showSettings = true }
+
+                Spacer()
+
+                Button {
+                    withAnimation(.snappy) { showSidebar = false }
+                } label: {
+                    Text("关闭")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .padding(Theme.Spacing.l)
+            }
+            .frame(width: 300)
+            .frame(maxHeight: .infinity)
+            .background(.regularMaterial)
+            .transition(.move(edge: .leading))
+        }
+        .transition(.opacity)
+    }
+
+    private func sidebarRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            showSidebar = false
+            action()
+        } label: {
+            HStack(spacing: Theme.Spacing.m) {
+                Image(systemName: icon)
+                    .font(.system(size: 16))
+                    .frame(width: 24)
+                Text(title)
+                    .font(Theme.Typography.body)
+                Spacer()
+            }
+            .foregroundStyle(Theme.Color.primaryText)
+            .padding(.horizontal, Theme.Spacing.l)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 内容
 
     private func refresh() async {
         switch model.channel {
@@ -90,45 +325,8 @@ struct FeedView: View {
             await model.refresh(repository: environment.repository)
         case .following:
             await model.loadFollowing(client: environment.webClient)
-        }
-    }
-
-    // MARK: - 频道栏
-
-    private var channelBar: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            Picker("频道", selection: $model.channel) {
-                ForEach(FeedChannel.allCases, id: \.self) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            if model.channel == .recommend {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Spacing.s) {
-                        ForEach(model.channels, id: \.self) { name in
-                            Button {
-                                Haptics.selection()
-                                Task { await model.selectChannel(name, client: environment.webClient) }
-                            } label: {
-                                Text(name)
-                                    .font(Theme.Typography.meta)
-                                    .foregroundStyle(name == model.selectedChannel ? Color.white : Theme.Color.primaryText)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        name == model.selectedChannel ? Theme.Color.accent : Theme.Color.surface,
-                                        in: Capsule(style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("频道 \(name)")
-                        }
-                    }
-                    .padding(.vertical, Theme.Spacing.xs)
-                }
-            }
+        case .city:
+            await model.loadCity(client: environment.webClient, cityName: cityName)
         }
     }
 
@@ -147,7 +345,6 @@ struct FeedView: View {
                     .multilineTextAlignment(.center)
                 Button("重试") { Task { await refresh() } }
                     .buttonStyle(.borderedProminent)
-
                 if environment.settings.useWebSource && environment.account?.isLoggedIn != true {
                     Button("登录小红书") { showLogin = true }
                         .buttonStyle(.bordered)
@@ -172,9 +369,7 @@ struct FeedView: View {
                     .accessibilityLabel("\(note.authorName) 的笔记：\(note.title)")
                     .id(note.id)
                     .contextMenu {
-                        Button {
-                            saveCover(note)
-                        } label: {
+                        Button { saveCover(note) } label: {
                             Label("保存封面", systemImage: "square.and.arrow.down")
                         }
                         Button {

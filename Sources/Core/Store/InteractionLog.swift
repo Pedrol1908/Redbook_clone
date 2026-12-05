@@ -43,6 +43,10 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
     }
 }
 
+extension InteractionLog.Kind: Identifiable {
+    var id: String { rawValue }
+}
+
 final class InteractionLog {
     enum Kind: String, CaseIterable {
         case liked, collected, history
