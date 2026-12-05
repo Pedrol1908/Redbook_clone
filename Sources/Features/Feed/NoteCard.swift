@@ -6,7 +6,7 @@ struct NoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
-                RemoteImage(url: note.coverURL, maxPixel: 720)
+                RemoteImage(url: note.coverURL, maxPixel: 540)
                     .frame(maxWidth: .infinity)
                     .aspectRatio(note.aspectRatio, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))

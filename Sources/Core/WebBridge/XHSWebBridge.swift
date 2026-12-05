@@ -45,6 +45,8 @@ final class XHSWebBridge: NSObject {
     private var idleTask: Task<Void, Never>?
 
     /// cookie 是否已经从钥匙串恢复过；没恢复之前不发起页面加载，否则第一页就是未登录态。
+    /// 当前 WebView 停在哪个地址（同地址不重复加载）
+    private var currentURLString: String = ""
     private var cookiesRestored = false
     private var restoreTask: Task<Void, Never>?
     private var pendingURLString: String?
@@ -76,6 +78,7 @@ final class XHSWebBridge: NSObject {
         guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
         isAsleep = false
+        currentURLString = urlString
         navigationCount += 1
         touch()
         kernelText = "加载中…"
@@ -241,12 +244,13 @@ final class XHSWebBridge: NSObject {
     }
 
     @MainActor
-    func waitUntilReady(timeout: TimeInterval = 25) async -> Bool {
+    func waitUntilReady(timeout: TimeInterval = 18) async -> Bool {
         guard webView != nil else {
             kernelText = "未挂载"
             return false
         }
         let deadline = Date().addingTimeInterval(timeout)
+        var sawState = false
         while Date() < deadline {
             let raw = await run(Self.probeJS, timeout: 5)
             if let data = raw.data(using: .utf8),
@@ -254,16 +258,19 @@ final class XHSWebBridge: NSObject {
                let href = obj["href"] as? String {
                 let ready = (obj["ready"] as? String) == "complete"
                 let hasState = (obj["hasState"] as? Bool) ?? false
+                sawState = sawState || hasState
                 kernelText = "\(ready ? "complete" : "loading") · \(hasState ? "state✓" : "state✗")"
-                if href.contains("xiaohongshu.com"), ready, hasState {
+                // 只要文档加载完就算就绪：详情页不一定会带 __INITIAL_STATE__，
+                // 之前强求 state 会让每次进详情都白等 25~30 秒。
+                if href.contains("xiaohongshu.com"), ready {
                     isLoaded = true
-                    kernelText = "就绪"
+                    kernelText = sawState ? "就绪" : "就绪（无状态对象）"
                     return true
                 }
             } else {
                 kernelText = "探测失败"
             }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
         }
         return false
     }
@@ -271,8 +278,12 @@ final class XHSWebBridge: NSObject {
     /// 加载指定页面并等它就绪；就绪后顺手把 cookie 快照进钥匙串（会话 cookie 会被换新）。
     @MainActor
     func loadPage(_ urlString: String) async -> Bool {
+        // 已经停在这个地址就别再整页重载：重载一次要几 MB 流量 + 好几秒
+        if urlString == currentURLString, isLoaded, !isAsleep, webView != nil {
+            return true
+        }
         load(urlString)
-        let ready = await waitUntilReady(timeout: 30)
+        let ready = await waitUntilReady(timeout: 20)
         if ready { await snapshotCookies() }
         return ready
     }
@@ -458,13 +469,22 @@ final class XHSWebBridge: NSObject {
         let cards = readCards();
         const passes = \(scrollPasses);
         if (passes > 0) {
-          // 滚到底触发官方无限流，拿到比首屏更新的一批
+          // 滚到底触发官方无限流，拿到比首屏更新的一批。
+          // 必须校验「卡片数量真的变多了」：视口太小或页面没接管滚动时，
+          // 单纯 scrollTo 不会触发加载，之前就是这样刷不出新帖。
+          let lastCount = cards.length;
           for (let i = 0; i < passes; i++) {
             window.scrollTo(0, document.body.scrollHeight);
-            await new Promise(function (r) { setTimeout(r, 800); });
-            const next = readCards();
-            if (next.length >= cards.length) { cards = next; }
+            await new Promise(function (r) { setTimeout(r, 900); });
+            let next = readCards();
+            if (next.length <= lastCount) {
+              window.scrollBy(0, 700);
+              await new Promise(function (r) { setTimeout(r, 800); });
+              next = readCards();
+            }
+            if (next.length > lastCount) { cards = next; lastCount = next.length; }
           }
+          window.scrollTo(0, 0);
         } else {
           let scrolls = 0;
           while (!cards.length && Date.now() < deadline) {

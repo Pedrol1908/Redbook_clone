@@ -42,10 +42,14 @@ struct RootTabView: View {
             .tabViewStyle(.sidebarAdaptable)
 
             if mountWebView && !isUITest && !environment.safeMode {
+                // 必须给正常视口：1×1 的 WebView 会让官方页面的懒加载 / 无限滚动失效，
+                // 表现就是「加载不出帖子」「刷新不出新帖」「评论读不到」。
                 WebViewHost(bridge: environment.webBridge)
-                    .frame(width: 1, height: 1)
+                    .frame(width: 390, height: 844)
                     .opacity(0.01)
                     .allowsHitTesting(false)
+                    .clipped()
+                    .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .top) {

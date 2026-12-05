@@ -143,7 +143,16 @@ final class WebViewClient: XHSAPI {
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {
-        let raw = await bridge.readCommentsWithReplies(scrollTimes: cursor == nil ? 2 : 1)
+        // 确保停在详情页；已经在这就直接复用，不会重复整页加载
+        var url = "https://www.xiaohongshu.com/explore/\(noteId)"
+        if let token = NoteTokenStore.shared.token(for: noteId), !token.isEmpty {
+            url += "?xsec_token=\(token)&xsec_source=pc_feed"
+        }
+        _ = await bridge.loadPage(url)
+        let raw = await bridge.readCommentsWithReplies(
+            scrollTimes: cursor == nil ? 3 : 1,
+            timeoutMs: cursor == nil ? 12000 : 5000
+        )
         let json = try decode(raw)
         let list = json.first("list")?.arrayValue ?? []
         var comments: [Comment] = []

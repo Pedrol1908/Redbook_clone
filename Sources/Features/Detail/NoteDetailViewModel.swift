@@ -19,10 +19,16 @@ final class NoteDetailViewModel {
         isLoading = true
         errorText = nil
         do {
-            async let detailTask = repository.detail(id: note.id)
-            async let commentsTask = repository.comments(noteId: note.id, cursor: nil)
-            detail = try await detailTask
-            previewComments = Array(try await commentsTask.comments.prefix(3))
+            // 必须串行：detail 和 comments 都操作同一个隐藏 WebView，
+            // 并发时一个在整页加载、另一个在读页面，评论必然读空。
+            detail = try await repository.detail(id: note.id)
+            isLoading = false
+            if let page = try? await repository.comments(noteId: note.id, cursor: nil) {
+                previewComments = Array(page.comments.prefix(3))
+                if let count = detail?.commentCount, count == 0 {
+                    detail?.commentCount = page.comments.count
+                }
+            }
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

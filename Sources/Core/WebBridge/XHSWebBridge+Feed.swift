@@ -133,28 +133,71 @@ extension XHSWebBridge {
         return raw.contains("\"ok\":true")
     }
 
-    /// 读评论（含楼中楼）：把每条评论的 subComments 一并带出来
-    func readCommentsWithReplies(scrollTimes: Int = 2) async -> String {
+    /// 读评论（含楼中楼）。
+    /// 官方评论是进详情页之后异步拉的，刚加载完时 noteDetailMap 里还没有 comments，
+    /// 所以要「滚动触发 + 轮询等待 + DOM 兜底」，一次读不到就再等。
+    func readCommentsWithReplies(scrollTimes: Int = 3, timeoutMs: Int = 12000) async -> String {
         await perform("""
-        for (let i = 0; i < \(scrollTimes); i++) {
-          window.scrollTo(0, document.body.scrollHeight);
-          await new Promise(function (r) { setTimeout(r, 600); });
+        function collect() {
+          const s = window.__INITIAL_STATE__ || {};
+          const note = s.note || {};
+          const map = note.noteDetailMap || {};
+          const first = Object.values(map)[0];
+          const noteObj = first ? (first.note || first) : {};
+          const comments = noteObj.comments || note.comments || (first && first.comments) || {};
+          let list = Array.isArray(comments) ? comments : (comments.list || comments.comments || comments.items || comments.data || []);
+          const out = (Array.isArray(list) ? list : []).map(function (item) {
+            const subs = item.subComments || item.sub_comments || item.replies || [];
+            return {
+              comment: item,
+              replies: Array.isArray(subs) ? subs : (subs.list || subs.items || [])
+            };
+          });
+          return { list: out, cursor: comments.cursor || null, hasMore: !!comments.hasMore };
         }
-        const s = window.__INITIAL_STATE__ || {};
-        const note = s.note || {};
-        const map = note.noteDetailMap || {};
-        const first = Object.values(map)[0];
-        const noteObj = first ? (first.note || first) : {};
-        const comments = noteObj.comments || note.comments || (first && first.comments) || {};
-        let list = Array.isArray(comments) ? comments : (comments.list || comments.comments || comments.items || comments.data || []);
-        const out = (Array.isArray(list) ? list : []).map(function (item) {
-          const subs = item.subComments || item.sub_comments || item.replies || [];
-          return {
-            comment: item,
-            replies: Array.isArray(subs) ? subs : (subs.list || subs.items || [])
-          };
-        });
-        return JSON.stringify({ list: out, cursor: comments.cursor || null, hasMore: !!comments.hasMore });
+        function collectDOM() {
+          const nodes = Array.from(document.querySelectorAll('.comment-item'));
+          return nodes.map(function (node) {
+            const nameEl = node.querySelector('.name, .author .name, .username');
+            const contentEl = node.querySelector('.content, .note-text, .desc');
+            const likeEl = node.querySelector('.like-wrapper .count, .count');
+            const img = node.querySelector('img');
+            const id = (node.id || '').replace('comment-', '') || (node.getAttribute('data-comment-id') || '');
+            return {
+              comment: {
+                commentId: id,
+                content: contentEl ? (contentEl.innerText || '').trim() : '',
+                user: {
+                  nickname: nameEl ? (nameEl.innerText || '').trim() : '',
+                  avatar: img ? (img.currentSrc || img.src || '') : ''
+                },
+                interactInfo: { likedCount: likeEl ? (likeEl.innerText || '').trim() : '0' }
+              },
+              replies: []
+            };
+          }).filter(function (item) { return item.comment.content; });
+        }
+        const deadline = Date.now() + \(timeoutMs);
+        let result = { list: [], cursor: null, hasMore: false };
+        let rounds = 0;
+        while (Date.now() < deadline) {
+          result = collect();
+          if (result.list.length) { break; }
+          // 评论区在页面底部，滚下去才会触发官方拉评论
+          if (rounds < \(scrollTimes)) {
+            window.scrollTo(0, document.body.scrollHeight);
+            rounds += 1;
+          } else {
+            window.scrollBy(0, 400);
+          }
+          await new Promise(function (r) { setTimeout(r, 700); });
+        }
+        if (!result.list.length) {
+          const domList = collectDOM();
+          if (domList.length) { result.list = domList; }
+        }
+        window.scrollTo(0, 0);
+        return JSON.stringify(result);
         """)
     }
 
