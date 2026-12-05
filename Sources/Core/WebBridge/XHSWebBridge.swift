@@ -456,7 +456,7 @@ final class XHSWebBridge: NSObject {
             let poiDistance = '';
             if (poiEl) {
               const text = (poiEl.innerText || '').trim();
-              const parts = text.split(/\s+/);
+              const parts = text.split(' ').filter(function (p) { return p.length > 0; });
               poiName = parts[0] || '';
               poiDistance = parts.length > 1 ? parts[parts.length - 1] : '';
             }
