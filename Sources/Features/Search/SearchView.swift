@@ -290,6 +290,7 @@ struct SearchView: View {
                     NoteCard(note: note)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("note-card")
             }
         }
     }

@@ -125,6 +125,7 @@ struct FeedView: View {
                         NoteCard(note: note)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("note-card")
                     .onAppear {
                         environment.telemetry.track(
                             TrackEvent(pointId: TrackPoint.feedImpression, moduleId: TrackModule.feed, extra: ["note_id": note.id])

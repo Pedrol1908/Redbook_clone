@@ -10,14 +10,12 @@ enum AdaptiveColumns {
 }
 
 extension View {
-    /// 把可用宽度报上去（瀑布流据此算列数、详情页据此决定要不要双栏）
+    /// 把可用宽度报上去（瀑布流据此算列数）。用 onGeometryChange，不额外插视图，避免布局环。
     func reportWidth(_ handler: @escaping (CGFloat) -> Void) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { handler(proxy.size.width) }
-                    .onChange(of: proxy.size.width) { _, newValue in handler(newValue) }
-            }
-        )
+        onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newValue in
+            handler(newValue)
+        }
     }
 }

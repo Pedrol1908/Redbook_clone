@@ -34,6 +34,7 @@ final class AppEnvironment {
         self.settings = settings
         self.accountStore = accountStore
         self.telemetry = Telemetry(settings: settings)
+        AccountVault.migrateLegacyIfNeeded()
         self.account = accountStore.load()
         self.savedAccounts = AccountVault.list()
         self.currentAccountId = AccountVault.current()
@@ -58,11 +59,15 @@ final class AppEnvironment {
         let settings = AppSettings(defaults: defaults)
         settings.useFixtures = true
         settings.useWebSource = false
-        return AppEnvironment(
+        let environment = AppEnvironment(
             persistence: .inMemory,
             settings: settings,
             accountStore: AccountStore(defaults: defaults)
         )
+        if ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest-video") {
+            environment.repository = NoteRepository(api: VideoFixtureClient(), persistence: .inMemory)
+        }
+        return environment
     }
 
     /// 切换数据源后调用，重建仓储。
@@ -156,6 +161,8 @@ final class AppEnvironment {
         if !cookies.isEmpty { stored.cookies = cookies.map(StoredCookie.init) }
         stored.lastUsedAt = Date()
         AccountVault.upsert(stored)
+        // 迁移进来的占位账号用完就删
+        if account.userId != "legacy" { AccountVault.remove(id: "legacy") }
         AccountVault.setCurrent(account.userId)
         savedAccounts = AccountVault.list()
         currentAccountId = account.userId

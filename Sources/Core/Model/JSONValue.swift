@@ -44,7 +44,10 @@ enum JSONValue: Decodable {
 
     var intValue: Int? {
         switch self {
-        case .number(let n): return Int(n)
+        case .number(let n):
+            // 超界或非有限值直接返回 nil：Int(Double) 越界会 trap，整个 App 闪退
+            guard n.isFinite, n >= -9.2e18, n <= 9.2e18 else { return nil }
+            return Int(n)
         case .string(let s): return Int(s)
         default: return nil
         }

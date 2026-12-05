@@ -6,8 +6,7 @@ struct NoteDetailView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = NoteDetailViewModel()
     @State private var showComments = false
-    /// iPad / 横屏：左图右文
-    @State private var isWide = false
+    @State private var showLogin = false
 
     private var officialURL: URL? {
         var string = "https://www.xiaohongshu.com/explore/\(note.id)"
@@ -19,27 +18,15 @@ struct NoteDetailView: View {
 
     var body: some View {
         ScrollView {
-            Group {
-                if isWide {
-                    HStack(alignment: .top, spacing: Theme.Spacing.l) {
-                        media
-                            .frame(maxWidth: .infinity)
-                        detailColumn
-                            .frame(maxWidth: .infinity)
-                    }
-                    .padding(.horizontal, Theme.Spacing.l)
-                    .frame(maxWidth: 1180)
-                    .frame(maxWidth: .infinity)
-                } else {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                        media
-                        detailColumn
-                    }
-                }
+            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                media
+                detailColumn
             }
+            .frame(maxWidth: 900)
+            .frame(maxWidth: .infinity)
             .padding(.bottom, 140)
         }
-        .reportWidth { isWide = $0 >= 900 }
+        .accessibilityIdentifier("note-detail")
         .background(Theme.Color.background)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
@@ -61,6 +48,7 @@ struct NoteDetailView: View {
             CommentsView(noteId: note.id)
                 .presentationDetents([.large])
         }
+        .sheet(isPresented: $showLogin) { LoginView() }
         .task {
             environment.telemetry.track(
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
@@ -123,10 +111,26 @@ struct NoteDetailView: View {
             }
 
             if let errorText = model.errorText {
-                Text(errorText)
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-                    .padding(.horizontal, Theme.Spacing.m)
+                VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                    Text(errorText)
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+
+                    if environment.account?.isLoggedIn != true {
+                        // 官方网页版看正文要登录：直接给登录入口，别让人对着空页面猜
+                        Text("官方网页版看笔记正文需要登录。")
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(Theme.Color.secondaryText)
+                        Button("登录后查看") { showLogin = true }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("重试") {
+                            Task { await model.reload(note: note, repository: environment.repository) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.horizontal, Theme.Spacing.m)
             }
 
             commentsPreview

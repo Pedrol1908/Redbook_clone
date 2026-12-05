@@ -17,6 +17,9 @@ targets:
       - path: Resources
         excludes:
           - "Info.plist"
+    scheme:
+      testTargets:
+        - XHSCloneUITests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.xhsclone
@@ -24,3 +27,15 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+  XHSCloneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: XHSClone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.xhsclone.uitests
+        TEST_TARGET_NAME: XHSClone
+        TARGETED_DEVICE_FAMILY: "1,2"

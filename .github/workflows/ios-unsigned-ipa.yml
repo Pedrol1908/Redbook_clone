@@ -39,6 +39,23 @@ jobs:
       - name: Generate project
         run: xcodegen generate
 
+      - name: Simulator smoke test (detail page + tabs)
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python -c "import sys,json; d=json.load(sys.stdin); print(next((x['udid'] for k,v in d['devices'].items() if 'iOS' in k for x in v if x.get('isAvailable') and x['name'].startswith('iPhone')), ''))")
+          echo "simulator: $UDID"
+          if [ -z "$UDID" ]; then
+            echo "no iPhone simulator available, skip smoke test"
+            exit 0
+          fi
+          xcodebuild test \
+            -project XHSClone.xcodeproj \
+            -scheme XHSClone \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath build-test \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tail -80
+
       - name: Build (unsigned)
         run: |
           xcodebuild \

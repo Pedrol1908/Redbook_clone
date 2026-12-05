@@ -57,6 +57,19 @@ struct WebViewDiagnosticsView: View {
                     Button("立刻采样一次") { monitor.sample() }
                 }
 
+                Section("上次崩溃") {
+                    if let log = CrashReporter.read(), !log.isEmpty {
+                        Text(String(log.suffix(3000)))
+                            .font(.system(size: 10, design: .monospaced))
+                            .textSelection(.enabled)
+                        Button("清空崩溃日志") { CrashReporter.clear() }
+                    } else {
+                        Text("没有崩溃记录")
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(Theme.Color.secondaryText)
+                    }
+                }
+
                 Section("说明") {
                     Text("WKWebView 的渲染进程（WebContent）是独立进程，它的内存不计入上面的 App 进程占用。隐藏 WebView 空闲 90 秒后会自动挂到 about:blank，渲染进程就能被系统回收；任何一次读取都会把它唤醒。登录页和调试页打开时不会休眠。")
                         .font(Theme.Typography.meta)

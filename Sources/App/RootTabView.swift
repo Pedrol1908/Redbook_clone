@@ -8,6 +8,9 @@ struct RootTabView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
 
+    /// UI 冒烟测试：不挂隐藏 WebView、不做启动恢复
+    private var isUITest: Bool { ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest") }
+
     var body: some View {
         @Bindable var env = environment
 
@@ -39,12 +42,15 @@ struct RootTabView: View {
             .tabViewStyle(.sidebarAdaptable)
 
             // 常驻隐藏 WebView：官方网页数据源需要一个一直活着的页面上下文
-            WebViewHost(bridge: environment.webBridge)
-                .frame(width: 1, height: 1)
-                .opacity(0.01)
-                .allowsHitTesting(false)
+            if !isUITest {
+                WebViewHost(bridge: environment.webBridge)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
         }
         .task {
+            guard !isUITest else { return }
             await environment.bootstrap()
         }
         .onChange(of: scenePhase) { _, phase in

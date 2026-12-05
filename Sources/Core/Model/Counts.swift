@@ -22,13 +22,18 @@ enum CountParser {
             }
             break
         }
-        guard let value = Double(digits) else { return 0 }
+        guard let value = Double(digits), value.isFinite else { return 0 }
 
         let lower = text.lowercased()
-        if text.contains("亿") { return Int(value * 100_000_000) }
-        if text.contains("万") || lower.contains("w") { return Int(value * 10_000) }
-        if text.contains("千") || lower.contains("k") { return Int(value * 1_000) }
-        return Int(value)
+        let scaled: Double
+        if text.contains("亿") { scaled = value * 100_000_000 }
+        else if text.contains("万") || lower.contains("w") { scaled = value * 10_000 }
+        else if text.contains("千") || lower.contains("k") { scaled = value * 1_000 }
+        else { scaled = value }
+
+        // 越界不能直接 Int()，会 trap
+        guard scaled >= -9.2e18, scaled <= 9.2e18 else { return 0 }
+        return Int(scaled)
     }
 
     static func parse(_ value: JSONValue?) -> Int {

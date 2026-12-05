@@ -28,6 +28,13 @@ final class NoteDetailViewModel {
         isLoading = false
     }
 
+    /// 失败后重试：把 detail 清掉重新拉
+    func reload(note: Note, repository: NoteRepository) async {
+        detail = nil
+        previewComments = []
+        await load(note: note, repository: repository)
+    }
+
     func toggleLike(noteId: String, client: WebViewClient) async {
         await run {
             let state = try await client.toggleLike(noteId: noteId)
