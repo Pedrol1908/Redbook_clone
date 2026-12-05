@@ -78,9 +78,9 @@ struct NotePage {
 extension Note {
     init?(json: JSONValue) {
         let id = json.first("noteId", "note_id", "id")?.stringValue
-            ?? json.first("noteCard", "note")?.first("noteId", "id")?.stringValue
+            ?? json.first("noteCard", "note", "note_card")?.first("noteId", "note_id", "id")?.stringValue
         guard let id, !id.isEmpty else { return nil }
-        let card = json["noteCard"] ?? json["note"] ?? json
+        let card = json["noteCard"] ?? json["note_card"] ?? json["note"] ?? json
         let user = card.first("user", "author") ?? .null
         let cover = card.first("cover", "image", "coverUrl", "cover_url")
         let w = cover?.first("width")?.doubleValue
@@ -90,14 +90,14 @@ extension Note {
             return 0.75
         }()
         self.id = id
-        self.title = card.first("title", "displayTitle", "desc")?.stringValue ?? ""
+        self.title = card.first("title", "displayTitle", "display_title", "desc")?.stringValue ?? ""
         self.authorName = user.first("nickname", "nickName", "name")?.stringValue ?? "未知用户"
-        self.authorAvatarURL = user.first("avatar", "image", "avatarUrl")?.urlValue
+        self.authorAvatarURL = user.first("avatar", "image", "avatarUrl", "avatar_url")?.urlValue
         self.authorId = user.first("userId", "id", "user_id")?.stringValue ?? ""
-        self.coverURL = cover?.first("url", "urlDefault", "urlPre")?.urlValue ?? cover?.urlValue
+        self.coverURL = cover?.first("url", "urlDefault", "url_default", "urlPre")?.urlValue ?? cover?.urlValue
         self.aspectRatio = ratio
-        let interact = card.first("interactInfo")
-        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount", "likes") ?? card.first("likedCount", "likeCount", "likes"))
+        let interact = card.first("interactInfo", "interact_info")
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "liked_count", "likeCount", "likes") ?? card.first("likedCount", "liked_count", "likeCount", "likes"))
         self.isVideo = card.first("type")?.stringValue == "video"
         let poi = card.first("poi", "location", "poiInfo") ?? .null
         self.poiName = poi.first("name", "poiName", "title")?.stringValue
@@ -109,7 +109,7 @@ extension Note {
 
 extension NoteDetail {
     init?(json: JSONValue) {
-        let note = json.first("note", "noteDetail", "noteCard") ?? json
+        let note = json.first("note", "noteDetail", "note_card", "noteCard") ?? json
         guard let id = note.first("noteId", "note_id", "id")?.stringValue else { return nil }
         let user = note.first("user", "author") ?? .null
         let imageList = note.first("imageList", "images")?.arrayValue ?? []
@@ -152,11 +152,11 @@ extension NoteDetail {
         // 官方给的是毫秒
         self.videoDuration = rawDuration > 1000 ? rawDuration / 1000 : rawDuration
 
-        let interact = note.first("interactInfo")
-        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount") ?? note.first("likedCount", "likeCount"))
-        self.collectCount = CountParser.parse(interact?.first("collectedCount", "collectCount") ?? note.first("collectedCount", "collectCount"))
-        self.commentCount = CountParser.parse(interact?.first("commentCount") ?? note.first("commentCount"))
-        self.shareCount = CountParser.parse(interact?.first("shareCount"))
+        let interact = note.first("interactInfo", "interact_info")
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "liked_count", "likeCount") ?? note.first("likedCount", "liked_count", "likeCount"))
+        self.collectCount = CountParser.parse(interact?.first("collectedCount", "collected_count", "collectCount") ?? note.first("collectedCount", "collected_count", "collectCount"))
+        self.commentCount = CountParser.parse(interact?.first("commentCount", "comment_count") ?? note.first("commentCount", "comment_count"))
+        self.shareCount = CountParser.parse(interact?.first("shareCount", "share_count"))
         self.isLiked = interact?.first("liked")?.boolValue ?? false
         self.isCollected = interact?.first("collected")?.boolValue ?? false
         self.isFollowed = FollowFlag.parse(interact?.first("followed"))

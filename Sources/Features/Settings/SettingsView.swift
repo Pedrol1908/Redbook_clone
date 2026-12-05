@@ -132,6 +132,30 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.Color.secondaryText)
             }
 
+            Section("原生 API（实验）") {
+                Toggle("使用原生接口", isOn: $settings.useNativeAPI)
+                    .onChange(of: settings.useNativeAPI) { _, _ in
+                        environment.reloadDataSource()
+                    }
+
+                TextField("签名模板 JSON", text: Binding(
+                    get: { settings.signatureTemplateJSON ?? "" },
+                    set: { settings.signatureTemplateJSON = $0.isEmpty ? nil : $0 }
+                ), axis: .vertical)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(2...6)
+
+                TextField("伴生进程地址（可选）", text: Binding(
+                    get: { settings.signatureSidecarURL?.absoluteString ?? "" },
+                    set: { settings.signatureSidecarURL = $0.isEmpty ? nil : URL(string: $0) }
+                ))
+                .font(.system(size: 11, design: .monospaced))
+
+                Text("原生接口要签名（shield / x-s / xy-common-params）和设备指纹。先用 Tools/frida 抓一次真实请求，用 Tools/analyze_capture.py 判断哪些头固定、哪些每次都变：固定就把它们粘进模板；会变就上伴生进程。")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+
             Section("调试") {
                 Button("网页数据源探针") { showWebSource = true }
                     .font(Theme.Typography.meta)

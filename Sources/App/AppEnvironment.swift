@@ -83,7 +83,14 @@ final class AppEnvironment {
 
     private static func makeRepository(settings: AppSettings, bridge: XHSWebBridge) -> NoteRepository {
         let api: any XHSAPI
-        if settings.useWebSource {
+        if settings.useNativeAPI {
+            // 原生接口：签名由 XHSSigner 提供，cookie 复用网页登录态
+            api = XHSNativeClient(
+                baseURL: URL(string: "https://edith.xiaohongshu.com") ?? URL(string: "https://www.xiaohongshu.com")!,
+                signer: SignatureFactory.make(settings: settings),
+                cookieProvider: { await bridge.cookieSnapshot() }
+            )
+        } else if settings.useWebSource {
             api = WebViewClient(bridge: bridge)
         } else if settings.useFixtures {
             api = FixtureClient()
@@ -275,6 +282,9 @@ final class AppSettings {
         static let useFixtures = "xhs.settings.useFixtures"
         static let useWebSource = "xhs.settings.useWebSource"
         static let prefersReducedGlass = "xhs.settings.prefersReducedGlass"
+        static let useNativeAPI = "xhs.settings.useNativeAPI"
+        static let signTemplate = "xhs.settings.signTemplate"
+        static let signSidecar = "xhs.settings.signSidecar"
     }
 
     private let defaults: UserDefaults
@@ -306,6 +316,27 @@ final class AppSettings {
             storedUseWebSource = newValue
             defaults.set(newValue, forKey: Keys.useWebSource)
         }
+    }
+
+    /// true 时走原生接口（需要先配好签名）
+    var useNativeAPI: Bool {
+        get { defaults.bool(forKey: Keys.useNativeAPI) }
+        set { defaults.set(newValue, forKey: Keys.useNativeAPI) }
+    }
+
+    /// 抓包得到的 header 模板（JSON 字符串）
+    var signatureTemplateJSON: String? {
+        get { defaults.string(forKey: Keys.signTemplate) }
+        set { defaults.set(newValue, forKey: Keys.signTemplate) }
+    }
+
+    /// 伴生进程地址（越狱机上的签名服务）
+    var signatureSidecarURL: URL? {
+        get {
+            guard let raw = defaults.string(forKey: Keys.signSidecar), !raw.isEmpty else { return nil }
+            return URL(string: raw)
+        }
+        set { defaults.set(newValue?.absoluteString ?? "", forKey: Keys.signSidecar) }
     }
 
     /// 关闭玻璃后全站退回不透明，用于低端机与辅助功能。
