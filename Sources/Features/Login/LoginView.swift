@@ -132,7 +132,6 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             }
-            }
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Color(.systemBackground))
