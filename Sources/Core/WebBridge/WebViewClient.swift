@@ -57,6 +57,11 @@ final class WebViewClient: XHSAPI {
         return detail
     }
 
+    /// 评论点赞：点官方页面该条评论的 like 按钮
+    func toggleCommentLike(commentId: String) async -> Bool {
+        await bridge.toggleCommentLike(commentId: commentId)
+    }
+
     /// 热搜词
     func hotWords() async -> [String] {
         await bridge.readHotSearch()
