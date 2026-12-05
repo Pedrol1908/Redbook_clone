@@ -25,11 +25,16 @@ enum CrashReporter {
     private static let handle: @convention(c) (Int32) -> Void = { sig in
         var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
         let count = backtrace(&frames, 64)
-        let symbols = backtrace_symbols(&frames, count) ?? []
-        let stack = (0..<Int(count)).compactMap { index -> String? in
-            guard let symbol = symbols[index] else { return nil }
-            return String(cString: symbol)
-        }.joined(separator: "\n")
+        var stack = ""
+        if let symbols = backtrace_symbols(&frames, count) {
+            for index in 0..<Int(count) {
+                if let symbol = symbols[index] {
+                    stack += String(cString: symbol)
+                    stack += "\n"
+                }
+            }
+            free(symbols)
+        }
         CrashReporter.write("信号 \(sig)\n\(stack)")
         signal(sig, SIG_DFL)
         raise(sig)
