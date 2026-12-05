@@ -91,6 +91,14 @@ struct DisabledSigner: XHSSigner {
 }
 
 enum SignatureFactory {
+    /// 网页签名：默认路径，不需要越狱
+    static func web(bridge: XHSWebBridge) -> XHSSigner {
+        WebSigner(
+            sign: { path, body in await bridge.webSignature(path: path, body: body) },
+            isReady: { await bridge.waitUntilMounted(timeout: 3) }
+        )
+    }
+
     static func make(settings: AppSettings) -> XHSSigner {
         if let raw = settings.signatureTemplateJSON,
            let data = raw.data(using: .utf8),

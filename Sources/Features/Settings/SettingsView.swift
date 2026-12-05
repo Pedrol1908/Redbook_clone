@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var showDiagnostics = false
     @State private var isWorking = false
     @State private var toast: String?
+    @State private var signerProbe = ""
+    @State private var isProbing = false
 
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
@@ -151,7 +153,31 @@ struct SettingsView: View {
                 ))
                 .font(.system(size: 11, design: .monospaced))
 
-                Text("原生接口要签名（shield / x-s / xy-common-params）和设备指纹。先用 Tools/frida 抓一次真实请求，用 Tools/analyze_capture.py 判断哪些头固定、哪些每次都变：固定就把它们粘进模板；会变就上伴生进程。")
+                Button {
+                    isProbing = true
+                    signerProbe = "检测中…"
+                    Task {
+                        let raw = await environment.webBridge.probeWebSigner()
+                        signerProbe = raw
+                        isProbing = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isProbing { ProgressView().controlSize(.small) }
+                        Text("测试网页签名（免越狱）")
+                    }
+                }
+                .disabled(isProbing)
+
+                if !signerProbe.isEmpty {
+                    Text(signerProbe)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .lineLimit(6)
+                        .textSelection(.enabled)
+                }
+
+                Text("默认走「网页签名」：签名函数就在官方页面里，运行时找出来直接调用，不需要越狱，也不需要抓包。上面两个输入框只在网页签名不可用时才需要填。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }

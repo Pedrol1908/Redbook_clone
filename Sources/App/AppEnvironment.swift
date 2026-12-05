@@ -84,12 +84,14 @@ final class AppEnvironment {
     private static func makeRepository(settings: AppSettings, bridge: XHSWebBridge) -> NoteRepository {
         let api: any XHSAPI
         if settings.useNativeAPI {
-            // 原生接口：签名由 XHSSigner 提供，cookie 复用网页登录态
-            api = XHSNativeClient(
-                baseURL: URL(string: "https://edith.xiaohongshu.com") ?? URL(string: "https://www.xiaohongshu.com")!,
-                signer: SignatureFactory.make(settings: settings),
-                cookieProvider: { await bridge.cookieSnapshot() }
-            )
+            // 原生 JSON 接口：签名直接用页面里的官方函数（不需要越狱），cookie 复用网页登录态
+            let signer: XHSSigner
+            if settings.signatureTemplateJSON != nil || settings.signatureSidecarURL != nil {
+                signer = SignatureFactory.make(settings: settings)
+            } else {
+                signer = SignatureFactory.web(bridge: bridge)
+            }
+            api = XHSNativeClient(signer: signer, cookieProvider: { await bridge.cookieSnapshot() })
         } else if settings.useWebSource {
             api = WebViewClient(bridge: bridge)
         } else if settings.useFixtures {
