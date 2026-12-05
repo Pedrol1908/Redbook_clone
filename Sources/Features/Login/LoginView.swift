@@ -46,6 +46,7 @@ struct LoginView: View {
         VStack(spacing: 0) {
             topBar(title: "手机号登录", showsQR: true)
 
+            ScrollView {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text("+86")
@@ -125,12 +126,14 @@ struct LoginView: View {
             .buttonStyle(.plain)
             .padding(.top, 16)
 
-            Spacer()
-
             Text("登录即表示同意《用户协议》和《隐私政策》")
                 .font(Theme.Typography.meta)
                 .foregroundStyle(Theme.Color.tertiaryText)
-                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            }
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
         .background(Color(.systemBackground))
     }

@@ -97,7 +97,7 @@ struct RootTabView: View {
     private var dock: some View {
         @Bindable var env = environment
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 12) {
             HStack(spacing: 0) {
                 ForEach(dockItems, id: \.label) { item in
                     Button {
@@ -107,16 +107,17 @@ struct RootTabView: View {
                         Image(systemName: env.selectedTab == item.tab ? item.icon + ".fill" : item.icon)
                             .font(.system(size: 19, weight: .regular))
                             .foregroundStyle(env.selectedTab == item.tab ? Theme.Color.primaryText : Theme.Color.secondaryText)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
+                            .frame(width: 56, height: 52)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.label)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .glassEffect(.regular, in: Capsule())
+
+            Spacer(minLength: 0)
 
             Button {
                 env.selectedTab = .search

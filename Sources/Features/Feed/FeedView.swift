@@ -44,44 +44,9 @@ struct FeedView: View {
             }
             .background(Theme.Color.background)
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation(.snappy) { showSidebar = true }
-                        Haptics.tap()
-                    } label: {
-                        Image(systemName: "line.3.horizontal")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Theme.Color.primaryText)
-                            .frame(width: 34, height: 34)
-                            .glassEffect(.regular, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("打开侧边栏")
-                }
-
-                ToolbarItem(placement: .principal) {
-                    channelSegments
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        environment.selectedTab = .compose
-                        Haptics.tap()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Theme.Color.primaryText)
-                            .frame(width: 34, height: 34)
-                            .glassEffect(.regular, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("发布")
-                }
-            }
+            // 系统导航栏整条隐藏：那层大玻璃条会和三个按钮叠在一起
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { topBar }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
@@ -147,6 +112,45 @@ struct FeedView: View {
                 }
             }
         }
+    }
+
+    // MARK: - 顶部条（自绘，不带大背景）
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.snappy) { showSidebar = true }
+                Haptics.tap()
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.Color.primaryText)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开侧边栏")
+
+            Spacer(minLength: 0)
+            channelSegments
+            Spacer(minLength: 0)
+
+            Button {
+                environment.selectedTab = .compose
+                Haptics.tap()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Theme.Color.primaryText)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("发布")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
     }
 
     // MARK: - 顶部三段
