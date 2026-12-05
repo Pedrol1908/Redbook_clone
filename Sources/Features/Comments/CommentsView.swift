@@ -25,38 +25,46 @@ struct CommentsView: View {
                             Task { await model.toggleLike(comment, client: environment.webClient) }
                         })
 
-                        if !comment.replies.isEmpty {
-                            Button {
-                                model.toggleExpand(comment.id)
-                            } label: {
-                                Text(model.expanded.contains(comment.id)
-                                     ? "收起回复"
-                                     : "查看 \(comment.replies.count) 条回复")
-                                    .font(Theme.Typography.meta)
-                                    .foregroundStyle(Theme.Color.accent)
-                            }
-                            .buttonStyle(.plain)
+                        HStack(spacing: Theme.Spacing.m) {
+                            Button("回复") { model.beginReply(comment) }
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(Theme.Color.secondaryText)
+                                .buttonStyle(.plain)
 
-                            if model.expanded.contains(comment.id) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ForEach(comment.replies) { reply in
-                                        HStack(alignment: .top, spacing: 6) {
-                                            RemoteImage(url: reply.author.avatarURL, maxPixel: 64, showsProgress: false)
-                                                .frame(width: 20, height: 20)
-                                                .clipShape(Circle())
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(reply.author.name)
-                                                    .font(Theme.Typography.meta)
-                                                    .foregroundStyle(Theme.Color.secondaryText)
-                                                Text(reply.text)
-                                                    .font(Theme.Typography.cardTitle)
-                                                    .foregroundStyle(Theme.Color.primaryText)
-                                            }
+                            if !comment.replies.isEmpty {
+                                Button {
+                                    model.toggleExpand(comment.id)
+                                } label: {
+                                    Text(model.expanded.contains(comment.id)
+                                         ? "收起回复"
+                                         : "查看 \(comment.replies.count) 条回复")
+                                        .font(Theme.Typography.meta)
+                                        .foregroundStyle(Theme.Color.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.leading, 34)
+
+                        if model.expanded.contains(comment.id) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(comment.replies) { reply in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        RemoteImage(url: reply.author.avatarURL, maxPixel: 64, showsProgress: false)
+                                            .frame(width: 20, height: 20)
+                                            .clipShape(Circle())
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(reply.author.name)
+                                                .font(Theme.Typography.meta)
+                                                .foregroundStyle(Theme.Color.secondaryText)
+                                            Text(reply.text)
+                                                .font(Theme.Typography.cardTitle)
+                                                .foregroundStyle(Theme.Color.primaryText)
                                         }
                                     }
                                 }
-                                .padding(.leading, 34)
                             }
+                            .padding(.leading, 34)
                         }
                     }
                     .listRowSeparator(.hidden)
@@ -87,6 +95,11 @@ struct CommentsView: View {
                     Button("关闭") { dismiss() }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if let target = model.replyingTo {
+                    replyBar(target)
+                }
+            }
             .task {
                 await model.loadFirst(noteId: noteId, repository: environment.repository)
             }
@@ -94,5 +107,42 @@ struct CommentsView: View {
                 await model.loadFirst(noteId: noteId, repository: environment.repository)
             }
         }
+    }
+
+    private func replyBar(_ target: Comment) -> some View {
+        HStack(spacing: Theme.Spacing.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("回复 @\(target.author.name)")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+                TextField("写回复…", text: $model.replyText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...3)
+            }
+            Button {
+                Task { await model.sendReply(client: environment.webClient) }
+            } label: {
+                if model.isSendingReply {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "paperplane.fill")
+                        .foregroundStyle(Theme.Color.accent)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isSendingReply)
+
+            Button {
+                model.cancelReply()
+            } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消回复")
+        }
+        .padding(.horizontal, Theme.Spacing.m)
+        .padding(.vertical, Theme.Spacing.s)
+        .background(.thinMaterial)
     }
 }

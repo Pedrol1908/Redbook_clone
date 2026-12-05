@@ -245,4 +245,45 @@ extension XHSWebBridge {
               let unread = obj["unread"] as? Int else { return 0 }
         return unread
     }
+
+    /// 回复某条评论：找到该评论的「回复」按钮 → 填内容 → 发送
+    func replyToComment(commentId: String, text: String) async -> String {
+        await perform("""
+        const target = \(Self.jsQuote(commentId));
+        const content = \(Self.jsQuote(text));
+        const node = document.getElementById('comment-' + target) || document.querySelector('[data-comment-id="' + target + '"]');
+        if (!node) return JSON.stringify({ ok: false, reason: 'no-comment' });
+        const candidates = Array.from(node.querySelectorAll('button, span, div, a'));
+        const replyBtn = candidates.find(function (b) {
+          const t = (b.innerText || '').trim();
+          return b.offsetParent !== null && (t === '回复' || t === '回复他');
+        });
+        if (replyBtn) {
+          replyBtn.click();
+          await new Promise(function (r) { setTimeout(r, 900); });
+        }
+        const input = document.querySelector('#content-textarea, .comment-input textarea, .comment-input [contenteditable="true"], .input-box textarea, textarea');
+        if (!input) return JSON.stringify({ ok: false, reason: 'no-input' });
+        const tag = input.tagName.toLowerCase();
+        if (tag === 'textarea' || tag === 'input') {
+          const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (setter && setter.set) { setter.set.call(input, content); } else { input.value = content; }
+        } else {
+          input.textContent = content;
+        }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(function (r) { setTimeout(r, 400); });
+        const send = Array.from(document.querySelectorAll('button, .btn, [role="button"]')).find(function (b) {
+          const t = (b.innerText || '').trim();
+          return b.offsetParent !== null && (t === '发送' || t === '发布' || t === '评论');
+        });
+        if (!send) return JSON.stringify({ ok: false, reason: 'no-send' });
+        send.click();
+        await new Promise(function (r) { setTimeout(r, 2000); });
+        return JSON.stringify({ ok: true });
+        """)
+    }
 }
+

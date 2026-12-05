@@ -22,8 +22,10 @@ final class CommentsViewModel {
     var sort: CommentSort = .hot
     var expanded: Set<String> = []
     var liking: Set<String> = []
+    var replyingTo: Comment?
+    var replyText = ""
+    var isSendingReply = false
 
-    /// 排序只影响展示顺序，不重新请求
     var sorted: [Comment] {
         switch sort {
         case .hot:
@@ -48,7 +50,36 @@ final class CommentsViewModel {
         Haptics.selection()
     }
 
-    /// 评论点赞：点官方页面该条评论的 like 按钮
+    func beginReply(_ comment: Comment) {
+        replyingTo = comment
+        replyText = ""
+        Haptics.tap()
+    }
+
+    func cancelReply() {
+        replyingTo = nil
+        replyText = ""
+    }
+
+    /// 回复楼中楼：点官方该评论的「回复」再填内容发送
+    func sendReply(client: WebViewClient) async {
+        guard let target = replyingTo else { return }
+        let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSendingReply else { return }
+        isSendingReply = true
+        Haptics.tap()
+        let ok = await client.replyToComment(commentId: target.id, text: text)
+        if ok {
+            Haptics.success()
+            replyText = ""
+            replyingTo = nil
+        } else {
+            Haptics.warning()
+            errorText = "回复没发出去（官方评论框结构可能变了）"
+        }
+        isSendingReply = false
+    }
+
     func toggleLike(_ comment: Comment, client: WebViewClient) async {
         guard !liking.contains(comment.id) else { return }
         liking.insert(comment.id)

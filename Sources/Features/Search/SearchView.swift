@@ -145,17 +145,34 @@ struct SearchView: View {
                 Task { await submit() }
             }
 
-            Toggle(isOn: $model.onlyVideo) {
-                Image(systemName: "play.rectangle")
+            Menu {
+                ForEach(MediaFilter.allCases, id: \.self) { item in
+                    Button {
+                        model.media = item
+                        Haptics.selection()
+                        let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !keyword.isEmpty else { return }
+                        Task { await submit() }
+                    } label: {
+                        if model.media == item {
+                            Label(item.title, systemImage: "checkmark")
+                        } else {
+                            Text(item.title)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                    Text(model.media.title)
+                }
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.primaryText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Theme.Color.surface, in: Capsule())
             }
-            .toggleStyle(.button)
-            .onChange(of: model.onlyVideo) { _, _ in
-                Haptics.selection()
-                let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !keyword.isEmpty else { return }
-                Task { await submit() }
-            }
-            .accessibilityLabel("只看视频")
+            .accessibilityLabel("内容类型")
         }
     }
 

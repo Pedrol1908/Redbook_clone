@@ -33,12 +33,24 @@ enum SearchSort: String, CaseIterable, Hashable {
     }
 }
 
+enum MediaFilter: String, CaseIterable, Hashable {
+    case all, video, image
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .video: return "视频"
+        case .image: return "图文"
+        }
+    }
+}
+
 @Observable
 final class SearchViewModel {
     var keyword: String = ""
     var scope: SearchScope = .notes
     var sort: SearchSort = .general
-    var onlyVideo = false
+    var media: MediaFilter = .all
     var notes: [Note] = []
     var users: [UserCard] = []
     var topics: [TopicItem] = []
@@ -71,10 +83,14 @@ final class SearchViewModel {
         do {
             switch scope {
             case .notes:
-                if let client, sort != .general || onlyVideo {
+                let onlyVideo = media == .video
+                if let client, sort != .general || media != .all {
                     notes = try await client.searchFiltered(keyword: query, sort: sort.apiValue, onlyVideo: onlyVideo)
                 } else {
                     notes = try await repository.search(keyword: query, page: 1)
+                }
+                if media == .image {
+                    notes = notes.filter { !$0.isVideo }
                 }
                 users = []
                 topics = []

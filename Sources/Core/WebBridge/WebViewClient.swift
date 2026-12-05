@@ -62,6 +62,12 @@ final class WebViewClient: XHSAPI {
         await bridge.toggleCommentLike(commentId: commentId)
     }
 
+    /// 回复某条评论：点它的「回复」再填内容发送
+    func replyToComment(commentId: String, text: String) async -> Bool {
+        let raw = await bridge.replyToComment(commentId: commentId, text: text)
+        return raw.contains("\"ok\":true")
+    }
+
     /// 热搜词
     func hotWords() async -> [String] {
         await bridge.readHotSearch()
@@ -218,6 +224,8 @@ extension WebViewClient: XHSWriteAPI {
 
     func toggleCollect(noteId: String) async throws -> InteractionState {
         let raw = await bridge.toggleCollect(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId))
+        // 官方点收藏会弹「选择专辑」，补一次确定，否则收藏不会真正落库
+        await bridge.confirmCollectIfNeeded()
         return try Self.parseInteraction(raw)
     }
 
