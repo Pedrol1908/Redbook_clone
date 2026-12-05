@@ -48,10 +48,14 @@ struct Comment: Identifiable, Hashable {
     let id: String
     let author: NoteAuthor
     let text: String
-    let likeCount: Int
+    var likeCount: Int
     let subCommentCount: Int
     let createdAt: String
     var isLiked: Bool = false
+    /// 楼中楼
+    var replies: [Comment] = []
+    /// 排序用：官方 createTime（毫秒）
+    var sortKey: Double = 0
 }
 
 struct CommentPage {
@@ -172,6 +176,9 @@ extension Comment {
         self.subCommentCount = CountParser.parse(json.first("subCommentCount", "replyCount"))
         self.isLiked = interact?.first("liked")?.boolValue ?? false
         self.createdAt = Self.timeText(json.first("createTime", "time"))
+        self.sortKey = json.first("createTime", "time")?.doubleValue ?? 0
+        let sub = json.first("subComments", "sub_comments", "replies")?.arrayValue ?? []
+        self.replies = sub.compactMap(Comment.init(json:))
     }
 
     private static func timeText(_ value: JSONValue?) -> String {

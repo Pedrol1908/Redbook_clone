@@ -2,11 +2,8 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
-
-    /// 按可用宽度算列数：iPhone 2 列，iPad 竖屏 3 列，横屏 4~5 列
     @State private var columns = 2
 
     private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
@@ -17,9 +14,14 @@ struct SearchView: View {
                 LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
                     searchField
                     scopePicker
+                    if model.scope == .notes { filterBar }
 
                     if !model.suggestions.isEmpty && !hasResults {
                         suggestionSection
+                    }
+
+                    if !model.hotWords.isEmpty && !hasResults && !model.isSearching {
+                        hotSection
                     }
 
                     if !model.history.isEmpty && !hasResults && !model.isSearching {
@@ -62,13 +64,7 @@ struct SearchView: View {
             .onChange(of: environment.dataSourceVersion) { _, _ in
                 let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !keyword.isEmpty else { return }
-                Task {
-                    await model.submit(
-                        repository: environment.repository,
-                        telemetry: environment.telemetry,
-                        client: environment.webClient
-                    )
-                }
+                Task { await submit() }
             }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
@@ -77,10 +73,21 @@ struct SearchView: View {
                 case .note(let note):
                     NoteDetailView(note: note).id(note.id)
                 case .tag(let tag):
-                    TagResultsView(keyword: tag)
+                    TopicView(keyword: tag)
+                case .user(let userId):
+                    UserProfileView(userId: userId)
                 }
             }
+            .task { await model.loadHotWords(client: environment.webClient) }
         }
+    }
+
+    private func submit() async {
+        await model.submit(
+            repository: environment.repository,
+            telemetry: environment.telemetry,
+            client: environment.webClient
+        )
     }
 
     private var searchField: some View {
@@ -91,15 +98,7 @@ struct SearchView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit {
-                    Task {
-                        await model.submit(
-                            repository: environment.repository,
-                            telemetry: environment.telemetry,
-                            client: environment.webClient
-                        )
-                    }
-                }
+                .onSubmit { Task { await submit() } }
             if !model.keyword.isEmpty {
                 Button {
                     model.keyword = ""
@@ -107,6 +106,7 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Color.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索框")
             }
         }
         .padding(.horizontal, Theme.Spacing.m)
@@ -123,14 +123,67 @@ struct SearchView: View {
         }
         .pickerStyle(.segmented)
         .onChange(of: model.scope) { _, _ in
+            Haptics.selection()
             let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !keyword.isEmpty else { return }
-            Task {
-                await model.submit(
-                    repository: environment.repository,
-                    telemetry: environment.telemetry,
-                    client: environment.webClient
-                )
+            Task { await submit() }
+        }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: Theme.Spacing.s) {
+            Picker("排序", selection: $model.sort) {
+                ForEach(SearchSort.allCases, id: \.self) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: model.sort) { _, _ in
+                Haptics.selection()
+                let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else { return }
+                Task { await submit() }
+            }
+
+            Toggle(isOn: $model.onlyVideo) {
+                Image(systemName: "play.rectangle")
+            }
+            .toggleStyle(.button)
+            .onChange(of: model.onlyVideo) { _, _ in
+                Haptics.selection()
+                let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else { return }
+                Task { await submit() }
+            }
+            .accessibilityLabel("只看视频")
+        }
+    }
+
+    private var hotSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text("热搜")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+            FlowRow(spacing: Theme.Spacing.s) {
+                ForEach(Array(model.hotWords.enumerated()), id: \.offset) { pair in
+                    Button {
+                        model.keyword = pair.element
+                        Task { await submit() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(pair.offset + 1)")
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(pair.offset < 3 ? Theme.Color.accent : Theme.Color.secondaryText)
+                            Text(pair.element)
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(Theme.Color.primaryText)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Theme.Color.surface, in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
@@ -144,13 +197,7 @@ struct SearchView: View {
                 Button {
                     model.keyword = item
                     model.suggestions = []
-                    Task {
-                        await model.submit(
-                            repository: environment.repository,
-                            telemetry: environment.telemetry,
-                            client: environment.webClient
-                        )
-                    }
+                    Task { await submit() }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -175,28 +222,37 @@ struct SearchView: View {
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                 Spacer()
-                Button("清空") { model.clearHistory() }
-                    .font(Theme.Typography.meta)
+                Button("清空") {
+                    model.clearHistory()
+                    Haptics.warning()
+                }
+                .font(Theme.Typography.meta)
             }
             FlowRow(spacing: Theme.Spacing.s) {
                 ForEach(model.history, id: \.self) { item in
-                    Button {
-                        model.keyword = item
-                        Task {
-                            await model.submit(
-                                repository: environment.repository,
-                                telemetry: environment.telemetry,
-                                client: environment.webClient
-                            )
+                    HStack(spacing: 4) {
+                        Button {
+                            model.keyword = item
+                            Task { await submit() }
+                        } label: {
+                            Text(item)
+                                .font(Theme.Typography.meta)
                         }
-                    } label: {
-                        Text(item)
-                            .font(Theme.Typography.meta)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Theme.Color.surface, in: Capsule(style: .continuous))
+                        .buttonStyle(.plain)
+
+                        Button {
+                            model.removeHistory(item)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Theme.Color.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("删除历史 \(item)")
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Theme.Color.surface, in: Capsule(style: .continuous))
                 }
             }
         }
@@ -205,13 +261,11 @@ struct SearchView: View {
     private var userSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             Text("用户")
-                .font(.system(size: 15, weight: .semibold))
+                .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .headline))
                 .foregroundStyle(Theme.Color.primaryText)
 
             ForEach(model.users) { user in
-                NavigationLink {
-                    UserProfileView(userId: user.id)
-                } label: {
+                NavigationLink(value: DetailRoute.user(user.id)) {
                     HStack(spacing: Theme.Spacing.m) {
                         RemoteImage(url: user.avatarURL, maxPixel: 120, showsProgress: false)
                             .frame(width: 44, height: 44)
@@ -219,7 +273,7 @@ struct SearchView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(user.nickname)
-                                .font(.system(size: 15, weight: .medium))
+                                .font(Theme.Typography.scaled(15, weight: .medium, relativeTo: .subheadline))
                                 .foregroundStyle(Theme.Color.primaryText)
                             if !user.desc.isEmpty {
                                 Text(user.desc)
@@ -240,12 +294,6 @@ struct SearchView: View {
                         }
 
                         Spacer(minLength: 0)
-
-                        if user.isFollowed {
-                            Text("已关注")
-                                .font(Theme.Typography.meta)
-                                .foregroundStyle(Theme.Color.secondaryText)
-                        }
                     }
                     .padding(.vertical, 6)
                 }
@@ -257,7 +305,7 @@ struct SearchView: View {
     private var topicSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             Text("相关话题")
-                .font(.system(size: 15, weight: .semibold))
+                .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .headline))
                 .foregroundStyle(Theme.Color.primaryText)
 
             FlowRow(spacing: Theme.Spacing.s) {

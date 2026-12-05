@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum Theme {
     enum Color {
@@ -24,10 +25,37 @@ enum Theme {
         static let panel: CGFloat = 20
     }
 
+    /// 全部走 UIFontMetrics：系统调大字体时正文会跟着放大，不再是一堆死字号。
     enum Typography {
-        static let title = Font.system(size: 20, weight: .semibold)
-        static let cardTitle = Font.system(size: 14, weight: .regular)
-        static let meta = Font.system(size: 12, weight: .regular)
-        static let body = Font.system(size: 15, weight: .regular)
+        static let title = scaled(20, weight: .semibold, relativeTo: .title3)
+        static let cardTitle = scaled(14, relativeTo: .subheadline)
+        static let meta = scaled(12, relativeTo: .caption1)
+        static let body = scaled(15, relativeTo: .body)
+
+        static func scaled(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: UIFont.TextStyle = .body) -> Font {
+            let base = UIFont.systemFont(ofSize: size, weight: uiWeight(weight))
+            return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: base))
+        }
+
+        private static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
+            switch weight {
+            case .ultraLight: return .ultraLight
+            case .thin: return .thin
+            case .light: return .light
+            case .medium: return .medium
+            case .semibold: return .semibold
+            case .bold: return .bold
+            case .heavy: return .heavy
+            case .black: return .black
+            default: return .regular
+            }
+        }
+    }
+}
+
+extension View {
+    /// 可缩放字号：正文类文字统一用它，别再写死 .system(size:)
+    func scaledFont(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: UIFont.TextStyle = .body) -> some View {
+        font(Theme.Typography.scaled(size, weight: weight, relativeTo: style))
     }
 }

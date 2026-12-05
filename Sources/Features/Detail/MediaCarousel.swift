@@ -2,8 +2,8 @@ import Photos
 import SwiftUI
 import UIKit
 
-/// 详情页顶部图集：横向分页 ScrollView + 页码指示。
-/// 单张图支持双指缩放、双击放大、长按保存到相册（保存前先申请相册权限）。
+/// 详情页顶部图集：横向分页 ScrollView + 页码指示 + 全屏入口。
+/// 单张图支持双指缩放、双击放大、长按保存到相册。
 ///
 /// 分页故意不用 TabView(.page)：它的内部滚动视图会吃掉左边缘手势，
 /// 详情页就左滑不回去了；换成 ScrollView + scrollTargetBehavior(.paging) 后，
@@ -16,6 +16,8 @@ struct MediaCarousel: View {
     @State private var currentID: Int?
     @State private var isZoomed = false
     @State private var toastText: String?
+    @State private var showGallery = false
+    @State private var galleryIndex = 0
 
     private var items: [URL] {
         images.isEmpty ? [fallback].compactMap { $0 } : images
@@ -45,18 +47,37 @@ struct MediaCarousel: View {
             .scrollDisabled(isZoomed)
             .background(Theme.Color.surface)
 
-            if items.count > 1 {
-                Text("\((currentID ?? 0) + 1)/\(items.count)")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .padding(.bottom, Theme.Spacing.m)
+            HStack {
+                if items.count > 1 {
+                    Text("\((currentID ?? 0) + 1)/\(items.count)")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.35), in: Capsule())
+                }
+                Spacer()
+                Button {
+                    galleryIndex = currentID ?? 0
+                    showGallery = true
+                    Haptics.tap()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.35), in: Circle())
+                }
+                .accessibilityLabel("全屏查看图片")
             }
+            .padding(.horizontal, Theme.Spacing.m)
+            .padding(.bottom, Theme.Spacing.m)
         }
         .onAppear {
             if currentID == nil { currentID = 0 }
+        }
+        .fullScreenCover(isPresented: $showGallery) {
+            ImageGalleryView(images: items, index: galleryIndex)
         }
         .overlay(alignment: .top) {
             if let toastText {
@@ -128,7 +149,7 @@ struct ZoomableImage: View {
     /// 只有放大之后才挂拖拽手势：scale == 1 时不拦截左边缘的返回手势。
     @ViewBuilder
     private var content: some View {
-        let base = RemoteImage(url: url, maxPixel: 1400)
+        let base = RemoteImage(url: url, maxPixel: 1600)
             .scaleEffect(scale)
             .offset(offset)
 
@@ -168,6 +189,7 @@ struct ZoomableImage: View {
             }
             await MainActor.run {
                 UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                Haptics.success()
                 onSaved(true)
             }
         }

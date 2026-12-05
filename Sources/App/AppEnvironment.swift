@@ -30,6 +30,8 @@ final class AppEnvironment {
     private(set) var isBootstrapping = false
     /// 安全模式：上次启动在网页内核流程里崩过，这次先不挂 WebView
     var safeMode: Bool = false
+    /// 消息未读数（Dock 角标）
+    private(set) var unreadCount: Int = 0
 
     private let accountStore: AccountStore
 
@@ -104,8 +106,16 @@ final class AppEnvironment {
         CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
         await refreshAccount(reloadPage: false)
         CrashReporter.mark("bootstrap done, loggedIn=\(account?.isLoggedIn ?? false)")
+        await refreshUnread()
         // 走到这里说明网页内核这段路是通的，下次启动不用再进安全模式
         LaunchGuard.finish()
+    }
+
+    /// 读消息未读数（给 Dock 角标）
+    @MainActor
+    func refreshUnread() async {
+        let count = await webBridge.readUnreadCount()
+        unreadCount = max(0, count)
     }
 
     /// 安全模式下手动重试网页内核

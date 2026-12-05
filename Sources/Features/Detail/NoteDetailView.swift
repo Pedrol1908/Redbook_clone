@@ -60,6 +60,11 @@ struct NoteDetailView: View {
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
             )
             await model.load(note: note, repository: environment.repository)
+            InteractionLog.shared.record(note, kind: .history)
+            if let detail = model.detail {
+                model.syncLocalLog(note: note, detail: detail)
+                await model.loadRelated(note: note, detail: detail, client: environment.webClient)
+            }
         }
     }
 
@@ -139,7 +144,47 @@ struct NoteDetailView: View {
             }
 
             commentsPreview
+
+            if !model.related.isEmpty {
+                relatedSection
+            }
         }
+    }
+
+    private var relatedSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text("相关推荐")
+                .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .headline))
+                .foregroundStyle(Theme.Color.primaryText)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.Spacing.s) {
+                    ForEach(model.related) { item in
+                        NavigationLink(value: DetailRoute.note(item)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                RemoteImage(url: item.coverURL, maxPixel: 480)
+                                    .frame(width: 120, height: 160)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                                Text(item.title)
+                                    .font(Theme.Typography.meta)
+                                    .foregroundStyle(Theme.Color.primaryText)
+                                    .lineLimit(2)
+                                    .frame(width: 120, alignment: .leading)
+                                HStack(spacing: 3) {
+                                    Image(systemName: "heart")
+                                        .font(.system(size: 9))
+                                    Text(NoteCard.likeText(item.likeCount))
+                                        .font(Theme.Typography.meta)
+                                }
+                                .foregroundStyle(Theme.Color.secondaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.m)
     }
 
     // MARK: - 头部（作者 + 关注）
@@ -156,9 +201,18 @@ struct NoteDetailView: View {
                     .clipShape(Circle())
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.detail?.author.name ?? note.authorName)
-                        .font(Theme.Typography.body)
-                        .foregroundStyle(Theme.Color.primaryText)
+                    if let authorId = model.detail?.author.id, !authorId.isEmpty {
+                        NavigationLink(value: DetailRoute.user(authorId)) {
+                            Text(model.detail?.author.name ?? note.authorName)
+                                .font(Theme.Typography.body)
+                                .foregroundStyle(Theme.Color.primaryText)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(model.detail?.author.name ?? note.authorName)
+                            .font(Theme.Typography.body)
+                            .foregroundStyle(Theme.Color.primaryText)
+                    }
                     Text("作者")
                         .font(Theme.Typography.meta)
                         .foregroundStyle(Theme.Color.secondaryText)
@@ -168,6 +222,7 @@ struct NoteDetailView: View {
 
                 if let authorId = model.detail?.author.id, !authorId.isEmpty {
                     Button {
+                        Haptics.tap()
                         Task { await model.toggleFollow(authorId: authorId, client: environment.webClient) }
                     } label: {
                         let followed = model.detail?.isFollowed == true
@@ -227,6 +282,7 @@ struct NoteDetailView: View {
                         .background(Theme.Color.surface, in: Capsule())
 
                     Button {
+                        Haptics.tap()
                         Task {
                             await model.sendComment(
                                 note: note,
@@ -249,6 +305,7 @@ struct NoteDetailView: View {
                         count: model.detail?.likeCount ?? note.likeCount,
                         active: model.detail?.isLiked == true
                     ) {
+                        Haptics.tap()
                         Task { await model.toggleLike(noteId: note.id, client: environment.webClient) }
                     }
 
@@ -257,6 +314,7 @@ struct NoteDetailView: View {
                         count: model.detail?.collectCount ?? 0,
                         active: model.detail?.isCollected == true
                     ) {
+                        Haptics.tap()
                         Task { await model.toggleCollect(noteId: note.id, client: environment.webClient) }
                     }
 

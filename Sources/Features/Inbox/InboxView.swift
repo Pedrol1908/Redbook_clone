@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// 消息：官方消息中心的三类通知（评论和@ / 赞和收藏 / 新增关注）。
-/// 数据来自官方全局 store 里的 notification.notificationMap，条目结构做了多候选兜底。
+/// 消息：官方消息中心的三类通知，支持加载更多与未读角标。
 struct InboxView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = InboxViewModel()
@@ -37,7 +36,9 @@ struct InboxView: View {
                 case .note(let note):
                     NoteDetailView(note: note).id(note.id)
                 case .tag(let tag):
-                    TagResultsView(keyword: tag)
+                    TopicView(keyword: tag)
+                case .user(let userId):
+                    UserProfileView(userId: userId)
                 }
             }
             .task { await model.load(kind: kind, client: environment.webClient) }
@@ -71,70 +72,89 @@ struct InboxView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            List(model.items) { item in
-                row(item)
-                    .listRowSeparator(.hidden)
+            List {
+                ForEach(model.items) { item in
+                    row(item)
+                        .listRowSeparator(.hidden)
+                        .onAppear {
+                            if item.id == model.items.last?.id {
+                                Task { await model.loadMore(kind: kind, client: environment.webClient) }
+                            }
+                        }
+                }
+                if model.isLoadingMore {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                        .listRowSeparator(.hidden)
+                }
             }
             .listStyle(.plain)
         }
     }
 
     private func row(_ item: NotificationItem) -> some View {
-        Button {
-            guard item.hasNote else { return }
-            if !item.xsecToken.isEmpty {
-                NoteTokenStore.shared.set(item.xsecToken, for: item.noteId)
-            }
-            let note = Note(
-                id: item.noteId,
-                title: item.noteTitle,
-                authorName: item.userName,
-                authorAvatarURL: item.userAvatarURL,
-                coverURL: item.noteCoverURL,
-                aspectRatio: 0.75,
-                likeCount: 0,
-                isVideo: false
-            )
-            path.append(.note(note))
-        } label: {
-            HStack(alignment: .top, spacing: Theme.Spacing.s) {
+        HStack(alignment: .top, spacing: Theme.Spacing.s) {
+            Button {
+                guard !item.userId.isEmpty else { return }
+                path.append(.user(item.userId))
+            } label: {
                 RemoteImage(url: item.userAvatarURL, maxPixel: 96, showsProgress: false)
                     .frame(width: 36, height: 36)
                     .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(item.userName)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Theme.Color.primaryText)
-                        Spacer()
-                        Text(item.timeText)
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
-                    }
-                    if !item.text.isEmpty {
-                        Text(item.text)
-                            .font(Theme.Typography.cardTitle)
-                            .foregroundStyle(Theme.Color.primaryText)
-                            .lineLimit(3)
-                    }
-                    if !item.noteTitle.isEmpty {
-                        Text(item.noteTitle)
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
-                            .lineLimit(1)
-                    }
+            Button {
+                guard item.hasNote else { return }
+                if !item.xsecToken.isEmpty {
+                    NoteTokenStore.shared.set(item.xsecToken, for: item.noteId)
                 }
+                let note = Note(
+                    id: item.noteId,
+                    title: item.noteTitle,
+                    authorName: item.userName,
+                    authorAvatarURL: item.userAvatarURL,
+                    coverURL: item.noteCoverURL,
+                    aspectRatio: 0.75,
+                    likeCount: 0,
+                    isVideo: false
+                )
+                path.append(.note(note))
+            } label: {
+                HStack(alignment: .top, spacing: Theme.Spacing.s) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(item.userName)
+                                .font(Theme.Typography.scaled(14, weight: .medium, relativeTo: .subheadline))
+                                .foregroundStyle(Theme.Color.primaryText)
+                            Spacer()
+                            Text(item.timeText)
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(Theme.Color.secondaryText)
+                        }
+                        if !item.text.isEmpty {
+                            Text(item.text)
+                                .font(Theme.Typography.cardTitle)
+                                .foregroundStyle(Theme.Color.primaryText)
+                                .lineLimit(3)
+                        }
+                        if !item.noteTitle.isEmpty {
+                            Text(item.noteTitle)
+                                .font(Theme.Typography.meta)
+                                .foregroundStyle(Theme.Color.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
 
-                if let cover = item.noteCoverURL {
-                    RemoteImage(url: cover, maxPixel: 160)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    if let cover = item.noteCoverURL {
+                        RemoteImage(url: cover, maxPixel: 160)
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
                 }
             }
-            .padding(.vertical, 4)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 4)
     }
 
     private var officialSheet: some View {

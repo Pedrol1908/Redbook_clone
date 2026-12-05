@@ -1,17 +1,14 @@
 import SwiftUI
 
-/// 「我」：展示当前登录账号的细节（头像、昵称、小红书号、简介、关注/粉丝、主页笔记）。
-/// 数据源开关、登录、调试探针全部在设置页（右上角齿轮）。
+/// 「我」：当前登录账号的细节 + 赞过 / 收藏 / 浏览历史入口。设置入口在右上角。
 struct ProfileView: View {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
     @State private var showLogin = false
     @State private var isLoadingNotes = false
     @State private var myNotes: [Note] = []
     @State private var notesError: String?
-
     @State private var columns = 2
+
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
 
@@ -24,6 +21,7 @@ struct ProfileView: View {
                         stats(account)
                         if !account.desc.isEmpty { descBlock(account) }
                         infoSection(account)
+                        shortcutSection
                         notesSection
                     } else {
                         guestBlock
@@ -52,9 +50,11 @@ struct ProfileView: View {
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
-                    NoteDetailView(note: note)
+                    NoteDetailView(note: note).id(note.id)
                 case .tag(let tag):
-                    TagResultsView(keyword: tag)
+                    TopicView(keyword: tag)
+                case .user(let userId):
+                    UserProfileView(userId: userId)
                 }
             }
             .refreshable {
@@ -70,8 +70,6 @@ struct ProfileView: View {
             .sheet(isPresented: $showLogin) { LoginView() }
         }
     }
-
-    // MARK: - 账号头
 
     private func header(_ account: XHSAccount) -> some View {
         HStack(alignment: .center, spacing: Theme.Spacing.m) {
@@ -92,7 +90,7 @@ struct ProfileView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(account.nickname.isEmpty ? "小红书用户" : account.nickname)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(Theme.Typography.scaled(20, weight: .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.Color.primaryText)
 
                 if !account.redId.isEmpty {
@@ -132,7 +130,7 @@ struct ProfileView: View {
     private func statCell(_ title: String, _ value: Int) -> some View {
         VStack(spacing: 4) {
             Text(value > 0 ? NoteCard.likeText(value) : "—")
-                .font(.system(size: 17, weight: .semibold))
+                .font(Theme.Typography.scaled(17, weight: .semibold, relativeTo: .headline))
                 .foregroundStyle(Theme.Color.primaryText)
             Text(title)
                 .font(Theme.Typography.meta)
@@ -183,13 +181,39 @@ struct ProfileView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - 我的笔记
+    private var shortcutSection: some View {
+        HStack(spacing: Theme.Spacing.s) {
+            shortcut("赞过", icon: "heart", kind: .liked)
+            shortcut("收藏", icon: "star", kind: .collected)
+            shortcut("浏览历史", icon: "clock.arrow.circlepath", kind: .history)
+        }
+    }
+
+    private func shortcut(_ title: String, icon: String, kind: InteractionLog.Kind) -> some View {
+        NavigationLink {
+            CollectionListView(kind: kind)
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 18))
+                    .foregroundStyle(Theme.Color.primaryText)
+                Text(title)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.primaryText)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Theme.Spacing.m)
+            .background(Theme.Color.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
 
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             HStack {
                 Text("我的笔记")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.Color.primaryText)
                 Spacer()
                 if isLoadingNotes {
@@ -227,15 +251,9 @@ struct ProfileView: View {
         isLoadingNotes = true
         notesError = nil
         let raw = await environment.webBridge.readProfileNotes(userId: account.userId)
-        let notes = WebViewClient.notes(fromCards: raw)
-        myNotes = notes
-        if notes.isEmpty {
-            notesError = nil
-        }
+        myNotes = WebViewClient.notes(fromCards: raw)
         isLoadingNotes = false
     }
-
-    // MARK: - 未登录
 
     private var guestBlock: some View {
         VStack(spacing: Theme.Spacing.m) {

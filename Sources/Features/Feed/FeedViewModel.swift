@@ -1,6 +1,17 @@
 import Foundation
 import Observation
 
+enum FeedChannel: String, CaseIterable, Hashable {
+    case recommend, following
+
+    var title: String {
+        switch self {
+        case .recommend: return "推荐"
+        case .following: return "关注"
+        }
+    }
+}
+
 @Observable
 final class FeedViewModel {
     var notes: [Note] = []
@@ -8,8 +19,18 @@ final class FeedViewModel {
     var errorText: String?
     var keyword: String = "推荐"
     var hasLoadedOnce = false
+    var channel: FeedChannel = .recommend
+    /// 官方首页顶部频道（推荐 / 穿搭 / 美食 …）
+    var channels: [String] = []
+    var selectedChannel: String = "推荐"
+    /// 「不感兴趣」的笔记，本地过滤
+    var hidden: Set<String> = []
 
-    static let suggestedKeywords = ["推荐", "咖啡", "旅行", "穿搭", "美食", "露营", "通勤妆"]
+    static let fallbackKeywords = ["推荐", "穿搭", "美食", "彩妆", "影视", "职场", "情感", "家居", "游戏", "旅行", "健身"]
+
+    var visibleNotes: [Note] {
+        notes.filter { !hidden.contains($0.id) }
+    }
 
     func load(repository: NoteRepository, force: Bool = false) async {
         if hasLoadedOnce && !force { return }
@@ -24,7 +45,6 @@ final class FeedViewModel {
         isLoading = false
     }
 
-    /// 下拉刷新：拿一批新的；拿不到就回落到重新拉首页
     func refresh(repository: NoteRepository) async {
         guard !isLoading else { return }
         isLoading = true
@@ -42,6 +62,51 @@ final class FeedViewModel {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// 关注流：走官方首页的「关注」频道
+    func loadFollowing(client: WebViewClient) async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorText = nil
+        do {
+            let page = try await client.followingFeed()
+            notes = page.notes
+            hasLoadedOnce = true
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func loadChannels(client: WebViewClient) async {
+        let list = await client.channels()
+        if !list.isEmpty {
+            channels = list
+        } else if channels.isEmpty {
+            channels = Self.fallbackKeywords
+        }
+    }
+
+    func selectChannel(_ name: String, client: WebViewClient) async {
+        guard name != selectedChannel else { return }
+        selectedChannel = name
+        keyword = name
+        isLoading = true
+        errorText = nil
+        do {
+            let page = try await client.channelFeed(name: name)
+            notes = page.notes
+            hasLoadedOnce = true
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func hide(_ note: Note) {
+        hidden.insert(note.id)
+        Haptics.warning()
     }
 
     func select(keyword: String, repository: NoteRepository) async {

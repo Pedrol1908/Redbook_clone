@@ -10,6 +10,7 @@ final class NoteDetailViewModel {
     var errorText: String?
     var toastText: String?
     var commentText = ""
+    var related: [Note] = []
 
     private var toastTask: Task<Void, Never>?
 
@@ -80,6 +81,28 @@ final class NoteDetailViewModel {
         detail?.likeCount = state.likeCount
         detail?.collectCount = state.collectCount
         detail?.commentCount = state.commentCount
+    }
+
+    /// 记录本地互动（赞过 / 收藏列表用）
+    func syncLocalLog(note: Note, detail: NoteDetail) {
+        if detail.isLiked {
+            InteractionLog.shared.record(note, kind: .liked)
+        } else {
+            InteractionLog.shared.remove(note.id, kind: .liked)
+        }
+        if detail.isCollected {
+            InteractionLog.shared.record(note, kind: .collected)
+        } else {
+            InteractionLog.shared.remove(note.id, kind: .collected)
+        }
+    }
+
+    /// 相关推荐：用第一篇话题去搜同类笔记
+    func loadRelated(note: Note, detail: NoteDetail, client: WebViewClient) async {
+        guard related.isEmpty else { return }
+        guard let tag = detail.tags.first, !tag.isEmpty else { return }
+        let list = (try? await client.searchFiltered(keyword: tag, sort: "general", onlyVideo: false)) ?? []
+        related = Array(list.filter { $0.id != note.id }.prefix(6))
     }
 
     private func run(_ work: () async throws -> Void) async {

@@ -13,18 +13,53 @@ enum SearchScope: String, CaseIterable, Hashable {
     }
 }
 
+enum SearchSort: String, CaseIterable, Hashable {
+    case general, latest, hot
+
+    var title: String {
+        switch self {
+        case .general: return "综合"
+        case .latest: return "最新"
+        case .hot: return "最热"
+        }
+    }
+
+    var apiValue: String {
+        switch self {
+        case .general: return "general"
+        case .latest: return "time_descending"
+        case .hot: return "popularity_descending"
+        }
+    }
+}
+
 @Observable
 final class SearchViewModel {
     var keyword: String = ""
     var scope: SearchScope = .notes
+    var sort: SearchSort = .general
+    var onlyVideo = false
     var notes: [Note] = []
     var users: [UserCard] = []
     var topics: [TopicItem] = []
+    var hotWords: [String] = []
     var isSearching = false
     var errorText: String?
-    var history: [String] = ["咖啡", "露营", "通勤穿搭"]
-    /// 输入联想（来自官方搜索页状态）
     var suggestions: [String] = []
+
+    /// 历史落 UserDefaults，重启还在
+    var history: [String] { SearchHistoryStore.shared.history() }
+
+    func loadHotWords(client: WebViewClient) async {
+        if !hotWords.isEmpty { return }
+        let words = await client.hotWords()
+        if !words.isEmpty {
+            hotWords = words
+            SearchHistoryStore.shared.saveHotWords(words)
+        } else {
+            hotWords = SearchHistoryStore.shared.hotWords()
+        }
+    }
 
     func submit(repository: NoteRepository, telemetry: Telemetry, client: WebViewClient? = nil) async {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -32,12 +67,18 @@ final class SearchViewModel {
         isSearching = true
         errorText = nil
         telemetry.track(TrackEvent(pointId: TrackPoint.searchSubmit, moduleId: TrackModule.search, extra: ["keyword": query]))
+        SearchHistoryStore.shared.add(query)
         do {
             switch scope {
             case .notes:
-                notes = try await repository.search(keyword: query, page: 1)
+                if let client, sort != .general || onlyVideo {
+                    notes = try await client.searchFiltered(keyword: query, sort: sort.apiValue, onlyVideo: onlyVideo)
+                } else {
+                    notes = try await repository.search(keyword: query, page: 1)
+                }
                 users = []
                 topics = []
+                if notes.isEmpty { errorText = "没搜到笔记" }
             case .users:
                 guard let client else { throw APIError.transport("用户搜索需要官方网页数据源") }
                 users = try await client.searchUsers(keyword: query)
@@ -50,10 +91,6 @@ final class SearchViewModel {
                 notes = try await repository.search(keyword: query, page: 1)
                 users = []
                 if topics.isEmpty && notes.isEmpty { errorText = "没搜到话题" }
-            }
-            if !history.contains(query) {
-                history.insert(query, at: 0)
-                if history.count > 10 { history.removeLast() }
             }
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -69,6 +106,10 @@ final class SearchViewModel {
     }
 
     func clearHistory() {
-        history.removeAll()
+        SearchHistoryStore.shared.clearHistory()
+    }
+
+    func removeHistory(_ keyword: String) {
+        SearchHistoryStore.shared.remove(keyword)
     }
 }
