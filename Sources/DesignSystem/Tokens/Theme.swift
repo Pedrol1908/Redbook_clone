@@ -8,6 +8,7 @@ enum Theme {
         static let surface = SwiftUI.Color(.secondarySystemGroupedBackground)
         static let primaryText = SwiftUI.Color(.label)
         static let secondaryText = SwiftUI.Color(.secondaryLabel)
+        static let tertiaryText = SwiftUI.Color(.tertiaryLabel)
         static let separator = SwiftUI.Color(.separator)
     }
 

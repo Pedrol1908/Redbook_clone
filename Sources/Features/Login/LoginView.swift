@@ -1,278 +1,59 @@
-import CoreImage.CIFilterBuiltins
 import SwiftUI
-import WebKit
+import UIKit
 
-/// 登录页（复刻官方登录流程的界面结构）：
-/// 账号页 → 选择登录方式 → 手机号验证码 / 扫码登录。
-/// 底层请求都走 XHSWebBridge（在官方网页上下文里发，cookie 与签名由页面提供）。
+/// 登录页：默认原生手机号登录，可切原生扫码；官方任何一步不配合就落到内嵌官方页。
 struct LoginView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
 
     @State private var model = LoginViewModel()
-    @State private var showMethods = false
-    // 直接进官方登录页：不再经过「选择登录方式」这一层
-    @State private var step: Step = .web
-    @State private var nickname = ""
-    @State private var avatarURL: URL?
-    @State private var isLoggedIn = false
-
-    private enum Step: Equatable { case account, phone, qr, web }
+    @State private var pollTask: Task<Void, Never>?
 
     private var bridge: XHSWebBridge { environment.webBridge }
 
     var body: some View {
-        Group {
-            if step == .web {
-                // 网页登录：同一个 WKWebView 直接铺开给用户操作
-                VStack(spacing: 0) {
-                    webNavBar
-                    WebViewHost(bridge: bridge)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else {
-                ZStack {
-                    // 隐藏的 WKWebView：保持页面上下文存活，登录请求都从这里发
-                    WebViewHost(bridge: bridge)
-                        .frame(width: 1, height: 1)
-                        .opacity(0.01)
-                        .allowsHitTesting(false)
+        ZStack {
+            // 隐藏 WebView：驱动官方登录弹窗、读二维码、轮询登录态
+            WebViewHost(bridge: bridge)
+                .frame(width: 390, height: 844)
+                .opacity(0.01)
+                .allowsHitTesting(model.step == .web)
+                .clipped()
 
-                    switch step {
-                    case .account:
-                        accountScreen
-                    case .phone:
-                        phoneScreen
-                    case .qr:
-                        qrScreen
-                    case .web:
-                        EmptyView()
-                    }
-                }
+            switch model.step {
+            case .phone:
+                phoneScreen
+            case .qr:
+                qrScreen
+            case .web:
+                webScreen
             }
         }
-        .sheet(isPresented: $showMethods) {
-            methodSheet
-                .presentationDetents([.height(220)])
-        }
-        .task {
-            await syncAccount()
-            if isLoggedIn {
-                step = .account
-            } else {
-                await enterWebLogin()
-            }
-        }
-        .onChange(of: step) { _, newValue in
-            guard newValue == .web else { return }
-            Task { await enterWebLogin() }
-        }
-        .onAppear {
-            bridge.userFacingActive = true
-        }
+        .onAppear { bridge.userFacingActive = true }
         .onDisappear {
             bridge.userFacingActive = false
+            pollTask?.cancel()
             bridge.detach()
         }
-    }
-
-    // MARK: - 账号页
-
-    private var accountScreen: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 40)
-
-            brand
-
-            Spacer(minLength: 28)
-
-            if isLoggedIn {
-                AsyncImage(url: avatarURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Circle().fill(Color(.systemGray5))
-                }
-                .frame(width: 76, height: 76)
-                .clipShape(Circle())
-
-                Text(nickname.isEmpty ? "已登录账号" : nickname)
-                    .font(.system(size: 17, weight: .medium))
-                    .padding(.top, 10)
-
-                Button {
-                    Task { await finishLogin() }
-                } label: {
-                    Text("登录此账号")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(brandRed, in: Capsule())
-                }
-                .padding(.horizontal, 28)
-                .padding(.top, 22)
-            } else {
-                Button {
-                    step = .web
-                } label: {
-                    Text("登录此账号")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(brandRed, in: Capsule())
-                }
-                .padding(.horizontal, 28)
-            }
-
-            Button {
-                showMethods = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text("其他登录方式")
-                    Image(systemName: "chevron.right")
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(Color(.secondaryLabel))
-            }
-            .padding(.top, 16)
-
-            Spacer()
-
-            agreementRow
-                .padding(.bottom, 24)
-        }
-        .background(Color(.systemBackground))
-        .overlay(alignment: .topTrailing) {
-            Button("关闭") { dismiss() }
-                .font(.system(size: 15))
-                .foregroundStyle(Color(.secondaryLabel))
-                .padding(16)
+        .task {
+            if environment.account?.isLoggedIn == true { dismiss() }
         }
     }
 
-    private var brand: some View {
-        VStack(spacing: 8) {
-            Text("小红书")
-                .font(.system(size: 40, weight: .heavy))
-                .foregroundStyle(brandRed)
-            Text("标 记 我 的 生 活")
-                .font(.system(size: 12))
-                .foregroundStyle(Color(.secondaryLabel))
-        }
-    }
-
-    private var agreementRow: some View {
-        HStack(spacing: 6) {
-            Button {
-                model.agreed.toggle()
-            } label: {
-                Image(systemName: model.agreed ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(model.agreed ? brandRed : Color(.tertiaryLabel))
-            }
-            Text("我已阅读并同意《用户协议》《隐私政策》《儿童/青少年个人信息保护规则》")
-                .font(.system(size: 11))
-                .foregroundStyle(Color(.secondaryLabel))
-        }
-        .padding(.horizontal, 28)
-    }
-
-    // MARK: - 选择登录方式
-
-    private var methodSheet: some View {
-        VStack(spacing: 18) {
-            HStack {
-                Text("选择登录方式")
-                    .font(.system(size: 15, weight: .medium))
-                Spacer()
-                Button {
-                    showMethods = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-
-            HStack(spacing: 28) {
-                methodButton("QQ", icon: "message.circle") {
-                    showMethods = false
-                    step = .web
-                }
-                methodButton("手机", icon: "iphone") {
-                    showMethods = false
-                    step = .web
-                }
-                methodButton("微博", icon: "at.circle") {
-                    showMethods = false
-                    step = .web
-                }
-                methodButton("Apple", icon: "apple.logo") {
-                    showMethods = false
-                    step = .web
-                }
-            }
-            .padding(.top, 6)
-
-            Text("QQ / 微博 / Apple / 微信 需要对应 SDK，当前走官方网页登录或扫码登录")
-                .font(.system(size: 11))
-                .foregroundStyle(Color(.tertiaryLabel))
-                .padding(.horizontal, 20)
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func methodButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 22))
-                    .foregroundStyle(Color(.label))
-                    .frame(width: 52, height: 52)
-                    .background(Color(.systemGray6), in: Circle())
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(.label))
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - 手机号验证码
+    // MARK: - 手机号
 
     private var phoneScreen: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button {
-                    step = .account
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color(.label))
-                }
-                Spacer()
-                Text("手机密码登录")
-                    .font(.system(size: 17, weight: .medium))
-                Spacer()
-                Color.clear.frame(width: 24, height: 24)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            topBar(title: "手机号登录", showsQR: true)
 
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Text("+\(model.zone)")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Color(.label))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(.secondaryLabel))
+                    Text("+86")
+                        .font(Theme.Typography.scaled(17, relativeTo: .body))
                     TextField("请输入手机号", text: $model.phone)
                         .keyboardType(.numberPad)
-                        .font(.system(size: 17))
+                        .textContentType(.telephoneNumber)
+                        .font(Theme.Typography.scaled(17, relativeTo: .body))
                 }
                 .padding(.vertical, 16)
                 Divider()
@@ -280,313 +61,319 @@ struct LoginView: View {
                 HStack(spacing: 8) {
                     TextField("请输入验证码", text: $model.code)
                         .keyboardType(.numberPad)
-                        .font(.system(size: 17))
+                        .textContentType(.oneTimeCode)
+                        .font(Theme.Typography.scaled(17, relativeTo: .body))
                     Button {
-                        Task { await model.sendCode(bridge: bridge) }
+                        Task { await sendCode() }
                     } label: {
-                        Text(model.isSending ? "发送中…" : (model.countdown > 0 ? "重新发送(\(model.countdown)s)" : "获取验证码"))
-                            .font(.system(size: 14))
-                            .foregroundStyle(model.canSendCode ? brandRed : Color(.tertiaryLabel))
+                        Text(model.isSending ? "发送中…" : (model.countdown > 0 ? "\(model.countdown)s 后重发" : "获取验证码"))
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(model.canSendCode ? Theme.Color.accent : Theme.Color.secondaryText)
                     }
+                    .buttonStyle(.plain)
+                    .disabled(!model.canSendCode)
                 }
                 .padding(.vertical, 16)
                 Divider()
             }
             .padding(.horizontal, 28)
-            .padding(.top, 30)
+            .padding(.top, 24)
 
-            if model.phone.count < 11 {
-                Text("请输入 11 位手机号（当前 \(model.phone.count) 位）")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .padding(.horizontal, 28)
-                    .padding(.top, 8)
-            }
-
-            HStack {
-                Text("网页内核：\(bridge.kernelText)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(.tertiaryLabel))
-                Spacer()
-                Button("重载内核") { bridge.load() }
-                    .font(.system(size: 11))
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 10)
-
-            if !model.lastRaw.isEmpty {
-                ScrollView {
-                    Text(model.lastRaw)
-                        .font(.system(size: 10, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(height: 90)
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-            }
-
-            Text("小红书登录接口需要站点签名，原生直连会被网关拒绝（HTTP 500 create invoker failed）。请在官方网页里完成手机号或微信登录。")
-                .font(.system(size: 12))
-                .foregroundStyle(Color(.secondaryLabel))
-                .padding(.horizontal, 28)
-                .padding(.top, 10)
-
-            Button("打开官方登录页") {
-                step = .web
-            }
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(brandRed)
-            .padding(.top, 14)
-
-            Button {
-                Task {
-                    if await model.login(bridge: bridge) {
-                        await syncAccount()
-                        step = .account
-                    }
-                }
-            } label: {
-                Text("登录")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 46)
-                    .background(model.canLogin ? brandRed : Color(.systemGray4), in: Capsule())
-            }
-            .disabled(!model.canLogin)
-            .padding(.horizontal, 28)
-            .padding(.top, 28)
-
-            if let successText = model.successText {
-                Text(successText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.green)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 12)
+            if !model.statusText.isEmpty {
+                Text(model.statusText)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+                    .padding(.top, 10)
             }
 
             if let errorText = model.errorText {
                 Text(errorText)
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.meta)
                     .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
-                    .padding(.top, 12)
+                    .padding(.top, 10)
             }
 
-            Button("登录遇到问题？") {
-                step = .web
+            Button {
+                Task { await submit() }
+            } label: {
+                HStack(spacing: 6) {
+                    if model.isLoggingIn {
+                        ProgressView().controlSize(.small).tint(.white)
+                    }
+                    Text(model.isLoggingIn ? "登录中…" : "登录")
+                        .font(Theme.Typography.scaled(16, weight: .semibold, relativeTo: .body))
+                        .foregroundStyle(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(model.canLogin ? Theme.Color.accent : Color(.systemGray4), in: Capsule())
             }
-            .font(.system(size: 13))
-            .foregroundStyle(brandRed)
+            .buttonStyle(.plain)
+            .disabled(!model.canLogin)
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+
+            Button {
+                model.step = .web
+            } label: {
+                Text("用官方页面登录")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+            .buttonStyle(.plain)
             .padding(.top, 16)
 
             Spacer()
 
-            Text("其他方式登录")
-                .font(.system(size: 12))
-                .foregroundStyle(Color(.tertiaryLabel))
-            HStack(spacing: 28) {
-                methodButton("微信", icon: "message.circle.fill") { step = .web }
-                methodButton("QQ", icon: "message.circle") { step = .web }
-                methodButton("微博", icon: "at.circle") { step = .web }
-                methodButton("Apple", icon: "apple.logo") { step = .web }
-            }
-            .padding(.top, 12)
-            .padding(.bottom, 28)
+            Text("登录即表示同意《用户协议》和《隐私政策》")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.tertiaryText)
+                .padding(.bottom, 20)
         }
         .background(Color(.systemBackground))
-        .safeAreaInset(edge: .top) {
-            statusBanner
-        }
     }
 
-    // MARK: - 顶部状态条（永远可见，键盘弹起也不被挡）
-
-    private var statusBanner: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(bannerTitle)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(bannerIsError ? Color.red : Color.green)
-            if !model.lastRaw.isEmpty {
-                Text(model.lastRaw)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .lineLimit(5)
-                    .textSelection(.enabled)
-            }
-            Text("build \(Self.buildTag)")
-                .font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(Color(.tertiaryLabel))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(.secondarySystemBackground))
-    }
-
-    private var bannerTitle: String {
-        if let errorText = model.errorText { return errorText }
-        if let successText = model.successText { return successText }
-        if model.isSending { return "发送中…" }
-        if model.isLoggingIn { return "登录中…" }
-        if model.phone.count < 11 { return "请输入 11 位手机号（当前 \(model.phone.count) 位）" }
-        return "填好手机号后点「获取验证码」"
-    }
-
-    private var bannerIsError: Bool { model.errorText != nil }
-
-    static let buildTag: String = Bundle.main.object(forInfoDictionaryKey: "BuildCommit") as? String ?? "-"
-
-    // MARK: - 扫码登录
+    // MARK: - 扫码
 
     private var qrScreen: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Button {
-                    step = .account
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color(.label))
-                }
-                Spacer()
-                Text("扫码登录")
-                    .font(.system(size: 17, weight: .medium))
-                Spacer()
-                Color.clear.frame(width: 24, height: 24)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+        VStack(spacing: 0) {
+            topBar(title: "扫码登录", showsQR: false)
 
-            if let content = model.qrContent, let image = Self.qrImage(from: content) {
-                Image(uiImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 200, height: 200)
-            } else {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(.systemGray6))
-                    .frame(width: 200, height: 200)
-                    .overlay {
-                        Text("二维码")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(.tertiaryLabel))
-                    }
-            }
+            Spacer(minLength: 20)
 
-            Text(model.qrStatusText)
-                .font(.system(size: 13))
-                .foregroundStyle(Color(.secondaryLabel))
+            qrImage
+                .frame(width: 220, height: 220)
+                .padding(12)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Theme.Color.separator, lineWidth: 0.5)
+                )
+
+            Text(model.qrState)
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
+                .padding(.top, 16)
 
             HStack(spacing: 12) {
-                Button("刷新二维码") {
-                    Task { await model.createQr(bridge: bridge) }
-                }
-                Button("我已扫码") {
-                    Task {
-                        if await model.pollQr(bridge: bridge) {
-                            await syncAccount()
-                            step = .account
-                        }
-                    }
-                }
+                Button("刷新二维码") { Task { await loadQRCode() } }
+                    .buttonStyle(.bordered)
+                Button("用官方页面登录") { model.step = .web }
+                    .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
-
-            Button("改用网页登录") { step = .web }
-                .font(.system(size: 13))
-                .foregroundStyle(brandRed)
-                .padding(.top, 8)
+            .padding(.top, 18)
 
             Spacer()
+
+            Text("用微信或小红书 App 扫一扫")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.tertiaryText)
+                .padding(.bottom, 20)
         }
         .background(Color(.systemBackground))
-        .task {
-            await model.createQr(bridge: bridge)
+        .task { await loadQRCode() }
+    }
+
+    @ViewBuilder
+    private var qrImage: some View {
+        if model.qrImage.hasPrefix("data:image"),
+           let data = decodeBase64Image(model.qrImage),
+           let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+        } else if !model.qrImage.isEmpty, let url = URL(xhsSafe: model.qrImage) {
+            RemoteImage(url: url, maxPixel: 600)
+        } else {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(.systemGray6))
+                .overlay { ProgressView() }
         }
     }
 
-    // MARK: - 网页登录兜底
+    // MARK: - 官方网页兜底
 
-    private var webNavBar: some View {
+    private var webScreen: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button {
+                    model.step = .phone
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Theme.Color.primaryText)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+                Text("官方登录页")
+                    .font(Theme.Typography.scaled(17, weight: .medium, relativeTo: .body))
+                Spacer()
+
+                HStack(spacing: 12) {
+                    Button("重载") { bridge.load("https://www.xiaohongshu.com/explore") }
+                        .font(Theme.Typography.meta)
+                    Button("完成") { Task { await finishFromWeb() } }
+                        .font(Theme.Typography.meta)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color(.systemBackground))
+
+            // 这一层把隐藏 WebView 露出来，让用户自己操作官方登录
+            Color.clear
+        }
+    }
+
+    // MARK: - 顶部条
+
+    private func topBar(title: String, showsQR: Bool) -> some View {
         HStack {
-            Button {
-                step = .account
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Color(.label))
-            }
-            Spacer()
-            Text("网页登录")
-                .font(.system(size: 17, weight: .medium))
-            Spacer()
-            HStack(spacing: 12) {
-                Button("重载") {
-                    bridge.load("https://www.xiaohongshu.com/explore")
+            if showsQR {
+                Button {
+                    model.step = .qr
+                    pollTask?.cancel()
+                } label: {
+                    Image(systemName: "qrcode")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Theme.Color.primaryText)
                 }
-                .font(.system(size: 15))
-                Button("完成") {
-                    Task { await finishLogin() }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换到扫码登录")
+            } else {
+                Button {
+                    model.step = .phone
+                    pollTask?.cancel()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Theme.Color.primaryText)
                 }
-                .font(.system(size: 15))
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回手机号登录")
             }
+
+            Spacer()
+            Text(title)
+                .font(Theme.Typography.scaled(17, weight: .medium, relativeTo: .body))
+            Spacer()
+            Button("关闭") { dismiss() }
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color(.systemBackground))
+        .padding(.top, 14)
     }
 
-    // MARK: - 账号状态
+    // MARK: - 动作
 
-    /// 一次点击直达官方登录：加载官方首页并点开它自己的登录入口。
-    private func enterWebLogin() async {
-        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
-        await bridge.openLoginEntry()
-    }
+    private func sendCode() async {
+        model.isSending = true
+        model.errorText = nil
+        model.statusText = "正在打开官方登录…"
 
-    /// 打开登录页时：先吃环境里已有的账号快照，没有再去网页里读一次。
-    private func syncAccount() async {
-        if let account = environment.account, account.isLoggedIn {
-            apply(account)
+        guard await bridge.openLoginModal() else {
+            model.isSending = false
+            model.statusText = ""
+            model.errorText = "官方登录弹窗没打开，已切到官方页面"
+            model.step = .web
             return
         }
-        await environment.refreshAccount(reloadPage: false)
-        if let account = environment.account, account.isLoggedIn {
-            apply(account)
+        let fill = await bridge.fillPhone(model.phone, areaCode: model.zone)
+        guard fill.ok else {
+            model.isSending = false
+            model.statusText = ""
+            model.errorText = fill.message
+            model.step = .web
+            return
+        }
+        let result = await bridge.requestSMSCode()
+        model.isSending = false
+        if result.ok {
+            model.statusText = "验证码已发送"
+            model.startCountdown()
+            Haptics.success()
         } else {
-            isLoggedIn = false
-            model.errorText = "未检测到登录态，请点「打开官方登录页」完成登录后再回来"
+            model.statusText = ""
+            model.errorText = result.message
+            if result.needsManual {
+                Haptics.warning()
+                model.step = .web
+            }
         }
     }
 
-    private func apply(_ account: XHSAccount) {
-        isLoggedIn = true
-        nickname = account.nickname
-        avatarURL = account.avatarURL
+    private func submit() async {
+        model.isLoggingIn = true
         model.errorText = nil
+        let result = await bridge.submitSMSCode(model.code)
+        if result.ok || await bridge.checkLoggedIn() {
+            await finish()
+            model.isLoggingIn = false
+            return
+        }
+        model.isLoggingIn = false
+        model.errorText = result.message
+        if result.needsManual {
+            Haptics.warning()
+            model.step = .web
+        }
     }
 
-    /// 登录收尾：切数据源 + 存 cookie + 回首页。
-    /// 弹窗拆掉之后隐藏 WebView 才重新接管桥，所以晚一点再让列表刷新一次。
-    private func finishLogin() async {
+    private func loadQRCode() async {
+        model.qrState = "正在获取二维码…"
+        model.qrImage = ""
+        guard await bridge.openLoginModal() else {
+            model.qrState = "官方登录弹窗没打开，请用官方页面登录"
+            return
+        }
+        _ = await bridge.switchToQRCodeTab()
+        let image = await bridge.readQRCodeImage()
+        guard !image.isEmpty else {
+            model.qrState = "没读到二维码，请用官方页面登录"
+            return
+        }
+        model.qrImage = image
+        model.qrState = "等待扫码…"
+        startPolling()
+    }
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled { return }
+                if await bridge.checkLoggedIn() {
+                    model.qrState = "已确认，正在登录…"
+                    await finish()
+                    return
+                }
+            }
+        }
+    }
+
+    private func finish() async {
+        pollTask?.cancel()
+        Haptics.success()
         await environment.completeLogin()
         dismiss()
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        environment.reloadDataSource()
     }
 
-    private var brandRed: Color { Color(red: 1.0, green: 0.14, blue: 0.26) }
+    private func finishFromWeb() async {
+        await environment.completeLogin()
+        dismiss()
+    }
 
-    static func qrImage(from string: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
-        guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        let context = CIContext()
-        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    private func decodeBase64Image(_ string: String) -> Data? {
+        guard let comma = string.firstIndex(of: ",") else { return nil }
+        let base64 = String(string[string.index(after: comma)...])
+        return Data(base64Encoded: base64)
     }
 }
