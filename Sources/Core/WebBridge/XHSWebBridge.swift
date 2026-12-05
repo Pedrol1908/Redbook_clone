@@ -378,7 +378,7 @@ final class XHSWebBridge: NSObject {
     /// DOM 兜底：官方状态对象没有更新时，直接读页面已经渲染的卡片。
     /// 官方组件结构：section.note-item[data-note-id]，a.title、.cover img、
     /// .author-wrapper .name、.author-wrapper img.author-avatar、.like-wrapper .count。
-    func readDOMCards(timeoutMs: Int = 15000) async -> String {
+    func readDOMCards(timeoutMs: Int = 15000, scrollPasses: Int = 0, takeLast: Int = 0) async -> String {
         await perform("""
         function parseCount(text) {
           const raw = String(text || '').trim().replace(/,/g, '');
@@ -456,12 +456,25 @@ final class XHSWebBridge: NSObject {
         }
         const deadline = Date.now() + \(timeoutMs);
         let cards = readCards();
-        let scrolls = 0;
-        while (!cards.length && Date.now() < deadline) {
-          if (scrolls < 3) { window.scrollBy(0, 700); scrolls += 1; }
-          await new Promise(function (r) { setTimeout(r, 500); });
-          cards = readCards();
+        const passes = \(scrollPasses);
+        if (passes > 0) {
+          // 滚到底触发官方无限流，拿到比首屏更新的一批
+          for (let i = 0; i < passes; i++) {
+            window.scrollTo(0, document.body.scrollHeight);
+            await new Promise(function (r) { setTimeout(r, 800); });
+            const next = readCards();
+            if (next.length >= cards.length) { cards = next; }
+          }
+        } else {
+          let scrolls = 0;
+          while (!cards.length && Date.now() < deadline) {
+            if (scrolls < 3) { window.scrollBy(0, 700); scrolls += 1; }
+            await new Promise(function (r) { setTimeout(r, 500); });
+            cards = readCards();
+          }
         }
+        const limit = \(takeLast);
+        if (limit > 0 && cards.length > limit) { cards = cards.slice(cards.length - limit); }
         return JSON.stringify(cards);
         """)
     }
@@ -478,19 +491,29 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
-    /// 笔记详情对象（原始 JSON）
-    func readNoteDetailJSON(timeoutMs: Int = 15000) async -> String {
+    /// 笔记详情对象（原始 JSON）。
+    /// 必须按 noteId 取：官方 SPA 的 noteDetailMap 会同时留着上一篇，
+    /// 直接取 Object.values(map)[0] 就会出现「点第二篇显示第一篇」。
+    func readNoteDetailJSON(noteId: String, timeoutMs: Int = 15000) async -> String {
         await perform("""
+        const target = \(Self.jsQuote(noteId));
         const deadline = Date.now() + \(timeoutMs);
-        let note = {};
+        let note = null;
         while (Date.now() < deadline) {
           const s = window.__INITIAL_STATE__ || {};
           const map = (s.note && s.note.noteDetailMap) || {};
-          const first = Object.values(map)[0];
-          if (first) { note = first.note || first; break; }
-          await new Promise(function (r) { setTimeout(r, 500); });
+          let entry = map[target] || null;
+          if (!entry) {
+            for (const key of Object.keys(map)) {
+              const value = map[key];
+              const candidate = value && (value.note || value);
+              if (candidate && (candidate.noteId === target || key === target)) { entry = value; break; }
+            }
+          }
+          if (entry) { note = entry.note || entry; break; }
+          await new Promise(function (r) { setTimeout(r, 400); });
         }
-        return JSON.stringify(note);
+        return JSON.stringify(note || {});
         """)
     }
 

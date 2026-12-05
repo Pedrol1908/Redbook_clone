@@ -27,13 +27,13 @@ struct FeedView: View {
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
-                    NoteDetailView(note: note)
+                    NoteDetailView(note: note).id(note.id)
                 case .tag(let tag):
                     TagResultsView(keyword: tag)
                 }
             }
             .refreshable {
-                await model.load(repository: environment.repository, force: true)
+                await model.refresh(repository: environment.repository)
             }
             .task {
                 await model.load(repository: environment.repository)

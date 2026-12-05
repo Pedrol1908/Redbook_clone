@@ -20,6 +20,16 @@ final class NoteRepository {
         return result.notes
     }
 
+    /// 下拉刷新：走数据源自己的刷新路径（网页数据源会滚动加载更新的内容）
+    @MainActor
+    func refreshFeed() async throws -> [Note] {
+        let result = try await api.refreshFeed()
+        if !result.notes.isEmpty {
+            recent = result.notes
+        }
+        return result.notes
+    }
+
     @MainActor
     func detail(id: String) async throws -> NoteDetail {
         try await api.noteDetail(id: id)

@@ -16,6 +16,12 @@ struct NoteDetailView: View {
         return URL(string: string)
     }
 
+    /// 分享用的链接（不带 xsec_token，外部打开更稳）
+    private var shareURL: URL {
+        URL(string: "https://www.xiaohongshu.com/explore/\(note.id)")
+            ?? URL(string: "https://www.xiaohongshu.com")!
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.m) {
@@ -24,7 +30,7 @@ struct NoteDetailView: View {
             }
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 140)
+            .padding(.bottom, 150)
         }
         .accessibilityIdentifier("note-detail")
         .background(Theme.Color.background)
@@ -78,7 +84,8 @@ struct NoteDetailView: View {
         }
     }
 
-    // MARK: - 文字栏
+    // MARK: - 文字栏（标题 / 作者 / 正文 / 话题 / 评论预览）
+    // 点赞、收藏、评论、分享只在底部操作条出现一次，正文下方不再重复。
 
     @ViewBuilder
     private var detailColumn: some View {
@@ -106,8 +113,6 @@ struct NoteDetailView: View {
                     }
                     .padding(.horizontal, Theme.Spacing.m)
                 }
-
-                statsRow(detail)
             }
 
             if let errorText = model.errorText {
@@ -181,33 +186,6 @@ struct NoteDetailView: View {
         .padding(.horizontal, Theme.Spacing.m)
     }
 
-    // MARK: - 统计
-
-    private func statsRow(_ detail: NoteDetail) -> some View {
-        HStack(spacing: Theme.Spacing.s) {
-            statTag(icon: "heart", label: "点赞", count: detail.likeCount)
-            statTag(icon: "star", label: "收藏", count: detail.collectCount)
-            statTag(icon: "bubble.left", label: "评论", count: detail.commentCount)
-            if detail.shareCount > 0 {
-                statTag(icon: "arrowshape.turn.up.right", label: "分享", count: detail.shareCount)
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.m)
-    }
-
-    private func statTag(icon: String, label: String, count: Int) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 11))
-            Text("\(label) \(NoteCard.likeText(count))")
-                .font(Theme.Typography.meta)
-        }
-        .foregroundStyle(Theme.Color.secondaryText)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Theme.Color.surface, in: Capsule(style: .continuous))
-    }
-
     // MARK: - 评论预览
 
     private var commentsPreview: some View {
@@ -234,7 +212,8 @@ struct NoteDetailView: View {
         .padding(.horizontal, Theme.Spacing.m)
     }
 
-    // MARK: - 底部操作条（评论输入 + 点赞 / 收藏 / 评论）
+    // MARK: - 底部操作条
+    // 第一行「说点什么」输入框；第二行点赞 / 收藏 / 评论 / 分享。
 
     private var actionBar: some View {
         GlassGroup {
@@ -264,7 +243,7 @@ struct NoteDetailView: View {
                     .disabled(!canSend || model.isWorking)
                 }
 
-                HStack(spacing: Theme.Spacing.l) {
+                HStack(spacing: 22) {
                     engageButton(
                         icon: model.detail?.isLiked == true ? "heart.fill" : "heart",
                         count: model.detail?.likeCount ?? note.likeCount,
@@ -289,7 +268,9 @@ struct NoteDetailView: View {
                         showComments = true
                     }
 
-                    Spacer()
+                    shareButton
+
+                    Spacer(minLength: 0)
 
                     if model.isWorking {
                         ProgressView().controlSize(.small)
@@ -304,6 +285,19 @@ struct NoteDetailView: View {
         }
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
+    }
+
+    private var shareButton: some View {
+        ShareLink(item: shareURL) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrowshape.turn.up.right")
+                    .font(.system(size: 15))
+                Text("分享")
+                    .font(Theme.Typography.meta)
+            }
+            .foregroundStyle(Theme.Color.primaryText)
+        }
+        .buttonStyle(.plain)
     }
 
     private var canSend: Bool {

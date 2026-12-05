@@ -43,12 +43,33 @@ final class WebViewClient: XHSAPI {
         guard await bridge.loadPage(url) else {
             throw APIError.transport("详情页未就绪（\(bridge.kernelText)）")
         }
-        let raw = await bridge.readNoteDetailJSON()
-        let json = try decode(raw)
-        guard let detail = NoteDetail(json: json) else {
-            throw APIError.decoding("详情解析失败：\(raw.prefix(200))")
+        var raw = await bridge.readNoteDetailJSON(noteId: id)
+        var json = try decode(raw)
+        // 拿到的不是这篇（SPA 残留 / 页面还没切过去）就重载一次再读
+        if NoteDetail(json: json)?.id != id {
+            _ = await bridge.loadPage(url)
+            raw = await bridge.readNoteDetailJSON(noteId: id)
+            json = try decode(raw)
+        }
+        guard let detail = NoteDetail(json: json), detail.id == id else {
+            throw APIError.decoding("详情解析失败（拿到的不是这篇笔记）：" + raw.prefix(160))
         }
         return detail
+    }
+
+    /// 刷新首页：整页重载后往下滚几屏，取最新加载的一批卡片
+    func refreshFeed() async throws -> NotePage {
+        guard await bridge.loadPage(XHSWebBridge.defaultExploreURL) else {
+            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
+        }
+        var notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 20000, scrollPasses: 4, takeLast: 24))
+        if notes.isEmpty {
+            notes = Self.notes(fromCards: await bridge.readFeedCards())
+        }
+        guard !notes.isEmpty else {
+            throw APIError.decoding("刷新没读到笔记，请到设置 → 网页数据源探针 → DOM计数 看看选择器")
+        }
+        return NotePage(notes: notes, page: 1, hasMore: true)
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {

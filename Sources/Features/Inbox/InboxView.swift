@@ -35,7 +35,7 @@ struct InboxView: View {
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
-                    NoteDetailView(note: note)
+                    NoteDetailView(note: note).id(note.id)
                 case .tag(let tag):
                     TagResultsView(keyword: tag)
                 }

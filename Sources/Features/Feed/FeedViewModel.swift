@@ -24,6 +24,26 @@ final class FeedViewModel {
         isLoading = false
     }
 
+    /// 下拉刷新：拿一批新的；拿不到就回落到重新拉首页
+    func refresh(repository: NoteRepository) async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorText = nil
+        do {
+            var fresh = try await repository.refreshFeed()
+            if fresh.isEmpty {
+                fresh = try await repository.search(keyword: keyword, page: 1)
+            }
+            if !fresh.isEmpty {
+                notes = fresh
+                hasLoadedOnce = true
+            }
+        } catch {
+            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        isLoading = false
+    }
+
     func select(keyword: String, repository: NoteRepository) async {
         guard keyword != self.keyword else { return }
         self.keyword = keyword

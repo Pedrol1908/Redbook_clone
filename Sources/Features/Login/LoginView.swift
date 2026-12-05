@@ -11,7 +11,8 @@ struct LoginView: View {
 
     @State private var model = LoginViewModel()
     @State private var showMethods = false
-    @State private var step: Step = .account
+    // 直接进官方登录页：不再经过「选择登录方式」这一层
+    @State private var step: Step = .web
     @State private var nickname = ""
     @State private var avatarURL: URL?
     @State private var isLoggedIn = false
@@ -56,14 +57,15 @@ struct LoginView: View {
         }
         .task {
             await syncAccount()
+            if isLoggedIn {
+                step = .account
+            } else {
+                await enterWebLogin()
+            }
         }
         .onChange(of: step) { _, newValue in
-            if newValue == .web {
-                Task {
-                    _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
-                    await bridge.openLoginEntry()
-                }
-            }
+            guard newValue == .web else { return }
+            Task { await enterWebLogin() }
         }
         .onAppear {
             bridge.userFacingActive = true
@@ -111,7 +113,7 @@ struct LoginView: View {
                 .padding(.top, 22)
             } else {
                 Button {
-                    showMethods = true
+                    step = .web
                 } label: {
                     Text("登录此账号")
                         .font(.system(size: 16, weight: .semibold))
@@ -201,7 +203,7 @@ struct LoginView: View {
                 }
                 methodButton("手机", icon: "iphone") {
                     showMethods = false
-                    step = .phone
+                    step = .web
                 }
                 methodButton("微博", icon: "at.circle") {
                     showMethods = false
@@ -538,6 +540,12 @@ struct LoginView: View {
     }
 
     // MARK: - 账号状态
+
+    /// 一次点击直达官方登录：加载官方首页并点开它自己的登录入口。
+    private func enterWebLogin() async {
+        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+        await bridge.openLoginEntry()
+    }
 
     /// 打开登录页时：先吃环境里已有的账号快照，没有再去网页里读一次。
     private func syncAccount() async {
