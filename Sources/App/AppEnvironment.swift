@@ -3,6 +3,9 @@ import Observation
 
 /// 依赖容器：数据源、仓储、埋点、设置、账号。
 /// 数据源可热切换（设置页开关），UI 层不感知。
+///
+/// 启动路径刻意保持很轻：不碰数据库、不碰钥匙串以外的存储、不建 WebView。
+/// 隐藏 WebView 由 RootTabView 挂载，启动恢复在 bootstrap 里做，并且有 LaunchGuard 兜底。
 @Observable
 final class AppEnvironment {
     private(set) var repository: NoteRepository
@@ -25,21 +28,21 @@ final class AppEnvironment {
     /// 数据源每换一次就 +1，列表页据此强制刷新。
     private(set) var dataSourceVersion: Int = 0
     private(set) var isBootstrapping = false
+    /// 安全模式：上次启动在网页内核流程里崩过，这次先不挂 WebView
+    var safeMode: Bool = false
 
-    private let persistence: Persistence
     private let accountStore: AccountStore
 
-    init(persistence: Persistence, settings: AppSettings, accountStore: AccountStore = AccountStore()) {
-        self.persistence = persistence
+    init(settings: AppSettings, accountStore: AccountStore = AccountStore(), safeMode: Bool = false) {
         self.settings = settings
         self.accountStore = accountStore
+        self.safeMode = safeMode
         self.telemetry = Telemetry(settings: settings)
-        AccountVault.migrateLegacyIfNeeded()
         self.account = accountStore.load()
         self.savedAccounts = AccountVault.list()
         self.currentAccountId = AccountVault.current()
-        self.repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
-        CrashReporter.mark("env init done, accounts=\(self.savedAccounts.count)")
+        self.repository = Self.makeRepository(settings: settings, bridge: webBridge)
+        CrashReporter.mark("env init done, accounts=\(self.savedAccounts.count) safe=\(safeMode)")
 
         // 桥不关心 cookie 存哪儿：启动时问环境要，页面变化时交给环境落盘
         webBridge.cookieProvider = { [weak self] in
@@ -51,8 +54,8 @@ final class AppEnvironment {
         }
     }
 
-    static func live() -> AppEnvironment {
-        AppEnvironment(persistence: .shared, settings: AppSettings())
+    static func live(safeMode: Bool = LaunchGuard.didLastLaunchFail) -> AppEnvironment {
+        AppEnvironment(settings: AppSettings(), safeMode: safeMode)
     }
 
     static func preview() -> AppEnvironment {
@@ -61,23 +64,22 @@ final class AppEnvironment {
         settings.useFixtures = true
         settings.useWebSource = false
         let environment = AppEnvironment(
-            persistence: .inMemory,
             settings: settings,
             accountStore: AccountStore(defaults: defaults)
         )
         if ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest-video") {
-            environment.repository = NoteRepository(api: VideoFixtureClient(), persistence: .inMemory)
+            environment.repository = NoteRepository(api: VideoFixtureClient())
         }
         return environment
     }
 
     /// 切换数据源后调用，重建仓储。
     func reloadDataSource() {
-        repository = Self.makeRepository(settings: settings, persistence: persistence, bridge: webBridge)
+        repository = Self.makeRepository(settings: settings, bridge: webBridge)
         dataSourceVersion &+= 1
     }
 
-    private static func makeRepository(settings: AppSettings, persistence: Persistence, bridge: XHSWebBridge) -> NoteRepository {
+    private static func makeRepository(settings: AppSettings, bridge: XHSWebBridge) -> NoteRepository {
         let api: any XHSAPI
         if settings.useWebSource {
             api = WebViewClient(bridge: bridge)
@@ -86,7 +88,7 @@ final class AppEnvironment {
         } else {
             api = XHSClient(transport: HTTPTransport(), tokenProvider: RelayTokenProvider(settings: settings))
         }
-        return NoteRepository(api: api, persistence: persistence)
+        return NoteRepository(api: api)
     }
 
     // MARK: - 启动 / 账号
@@ -94,14 +96,25 @@ final class AppEnvironment {
     /// 启动流程：等隐藏 WebView 挂载 → 恢复 cookie（桥内部做）→ 读登录态。
     @MainActor
     func bootstrap() async {
-        guard !isBootstrapping else { return }
+        guard !isBootstrapping, !safeMode else { return }
         isBootstrapping = true
         defer { isBootstrapping = false }
         CrashReporter.mark("bootstrap start")
-        _ = await webBridge.waitUntilMounted(timeout: 6)
+        _ = await webBridge.waitUntilMounted(timeout: 8)
         CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
         await refreshAccount(reloadPage: false)
         CrashReporter.mark("bootstrap done, loggedIn=\(account?.isLoggedIn ?? false)")
+        // 走到这里说明网页内核这段路是通的，下次启动不用再进安全模式
+        LaunchGuard.finish()
+    }
+
+    /// 安全模式下手动重试网页内核
+    @MainActor
+    func retryWebEngine() async {
+        safeMode = false
+        LaunchGuard.begin()
+        reloadDataSource()
+        await bootstrap()
     }
 
     /// 读登录态与账号信息；reloadPage 时先把官方首页重新加载一遍。

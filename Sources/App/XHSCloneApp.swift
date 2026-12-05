@@ -7,10 +7,12 @@ struct XHSCloneApp: App {
     init() {
         CrashReporter.install()
         CrashReporter.mark("app init")
-        // UI 冒烟测试：跑 fixture，不挂隐藏 WebView
         let isUITest = ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest")
-        let created = isUITest ? AppEnvironment.preview() : AppEnvironment.live()
-        CrashReporter.mark("environment created (\(isUITest ? "fixture" : "live"))")
+        // 先读「上次有没有走完」，再置位；顺序反了会导致每次启动都进安全模式
+        let safeMode = isUITest ? false : LaunchGuard.didLastLaunchFail
+        if !isUITest { LaunchGuard.begin() }
+        let created = isUITest ? AppEnvironment.preview() : AppEnvironment.live(safeMode: safeMode)
+        CrashReporter.mark("environment created (\(isUITest ? "fixture" : "live")) safe=\(safeMode)")
         _environment = State(initialValue: created)
     }
 

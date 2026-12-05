@@ -83,6 +83,9 @@ struct WebSourceView: View {
     }
 }
 
+/// 承载 WKWebView 的容器。
+/// 所有对 WebKit 的调用都收敛到主线程：WKWebView / WKWebsiteDataStore 都只能在主线程用，
+/// 之前桥的方法是非隔离的，从 async 上下文（数据源）调用时会跑到后台线程，真机上直接崩。
 struct WebViewHost: UIViewRepresentable {
     let bridge: XHSWebBridge
 
@@ -98,7 +101,9 @@ struct WebViewHost: UIViewRepresentable {
         config.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = XHSWebBridge.desktopUserAgent
-        bridge.attach(webView)
+        MainActor.assumeIsolated {
+            bridge.attach(webView)
+        }
         return webView
     }
 
@@ -106,6 +111,8 @@ struct WebViewHost: UIViewRepresentable {
 
     /// 页面关掉时把这座 WebView 从桥里摘掉，否则桥会继续往已经消失的 WebView 上发请求
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        coordinator.bridge.detach(uiView)
+        MainActor.assumeIsolated {
+            coordinator.bridge.detach(uiView)
+        }
     }
 }

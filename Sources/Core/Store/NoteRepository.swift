@@ -1,21 +1,22 @@
 import Foundation
-import SwiftData
 
-/// 仓储层：网络 + 缓存。UI 只跟它打交道，不直接碰 XHSAPI。
-/// init 保持 nonisolated（便于在依赖容器里构造），只有读写 SwiftData 的方法标注 @MainActor。
+/// 仓储层：网络 + 进程内缓存。UI 只跟它打交道，不直接碰 XHSAPI。
+/// 不做磁盘持久化：启动路径上不碰数据库，避免 store 损坏或迁移失败导致一打开就崩。
 final class NoteRepository {
     private let api: any XHSAPI
-    private let persistence: Persistence
+    /// 进程内缓存：翻回首页时先有东西可看，重启即失效
+    private var recent: [Note] = []
 
-    init(api: any XHSAPI, persistence: Persistence) {
+    init(api: any XHSAPI) {
         self.api = api
-        self.persistence = persistence
     }
 
     @MainActor
     func search(keyword: String, page: Int) async throws -> [Note] {
         let result = try await api.searchNotes(keyword: keyword, page: page)
-        cache(result.notes)
+        if !result.notes.isEmpty {
+            recent = result.notes
+        }
         return result.notes
     }
 
@@ -29,32 +30,9 @@ final class NoteRepository {
         try await api.comments(noteId: noteId, cursor: cursor)
     }
 
+    /// 最近一次成功加载的首页/搜索结果（进程内）
     @MainActor
-    func cachedNotes(limit: Int = 60) -> [Note] {
-        let descriptor = FetchDescriptor<CachedNote>(
-            sortBy: [SortDescriptor(\.cachedAt, order: .reverse)]
-        )
-        var d = descriptor
-        d.fetchLimit = limit
-        let rows = (try? persistence.container.mainContext.fetch(d)) ?? []
-        return rows.map(\.asNote)
-    }
-
-    @MainActor
-    private func cache(_ notes: [Note]) {
-        let context = persistence.container.mainContext
-        for note in notes {
-            let id = note.id
-            let existing = try? context.fetch(FetchDescriptor<CachedNote>(predicate: #Predicate { $0.id == id }))
-            if let row = existing?.first {
-                row.title = note.title
-                row.likeCount = note.likeCount
-                row.authorAvatarURLString = note.authorAvatarURL?.absoluteString
-                row.cachedAt = Date()
-            } else {
-                context.insert(CachedNote(note: note))
-            }
-        }
-        try? context.save()
+    func recentNotes() -> [Note] {
+        recent
     }
 }

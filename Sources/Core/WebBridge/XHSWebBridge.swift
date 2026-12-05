@@ -49,6 +49,7 @@ final class XHSWebBridge: NSObject {
     private var restoreTask: Task<Void, Never>?
     private var pendingURLString: String?
 
+    @MainActor
     func attach(_ webView: WKWebView) {
         boxes.removeAll { $0.value == nil || $0.value === webView }
         boxes.append(WeakBox(webView))
@@ -70,6 +71,7 @@ final class XHSWebBridge: NSObject {
         }
     }
 
+    @MainActor
     func load(_ urlString: String = XHSWebBridge.defaultExploreURL) {
         guard let webView, let url = URL(string: urlString) else { return }
         isLoaded = false
@@ -84,7 +86,7 @@ final class XHSWebBridge: NSObject {
         // cookie 还没恢复：先记下要去的地址，恢复完再加载
         pendingURLString = urlString
         guard restoreTask == nil else { return }
-        restoreTask = Task { [weak self] in
+        restoreTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.restoreCookiesIfNeeded()
             self.restoreTask = nil
@@ -92,6 +94,7 @@ final class XHSWebBridge: NSObject {
         }
     }
 
+    @MainActor
     private func resumePendingLoad() {
         guard let pending = pendingURLString else { return }
         pendingURLString = nil
@@ -106,6 +109,7 @@ final class XHSWebBridge: NSObject {
     var cookieSink: (([HTTPCookie]) async -> Void)?
 
     /// 当前 WKWebView 里的 xiaohongshu.com cookie
+    @MainActor
     func cookieSnapshot() async -> [HTTPCookie] {
         let cookies = await Self.allCookies(in: WKWebsiteDataStore.default().httpCookieStore)
         return cookies.filter { $0.domain.contains("xiaohongshu.com") }
@@ -113,6 +117,7 @@ final class XHSWebBridge: NSObject {
 
     /// 把给定 cookie 塞回 WKWebView；已经存在的同名同域 cookie 不覆盖。返回实际恢复的个数。
     @discardableResult
+    @MainActor
     func restoreCookies(_ cookies: [HTTPCookie]) async -> Int {
         let store = WKWebsiteDataStore.default().httpCookieStore
         let existing = await Self.allCookies(in: store)
@@ -128,6 +133,7 @@ final class XHSWebBridge: NSObject {
         return restored
     }
 
+    @MainActor
     func restoreCookiesIfNeeded() async {
         guard !cookiesRestored else { return }
         let cookies = await cookieProvider?() ?? []
@@ -135,6 +141,7 @@ final class XHSWebBridge: NSObject {
     }
 
     /// 把当前 cookie 交给 AppEnvironment 落盘
+    @MainActor
     func snapshotCookies() async {
         let mine = await cookieSnapshot()
         guard !mine.isEmpty else { return }
@@ -143,6 +150,7 @@ final class XHSWebBridge: NSObject {
     }
 
     /// 清掉 WKWebView 的 cookie / localStorage / IndexedDB（切账号、退出登录都用它）
+    @MainActor
     func clearWebsiteData() async {
         let store = WKWebsiteDataStore.default()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -154,12 +162,14 @@ final class XHSWebBridge: NSObject {
     }
 
     /// 退出登录：清站点数据后回到首页
+    @MainActor
     func logout() async {
         await clearWebsiteData()
         lastResult = "已清空站点数据"
         load(Self.defaultExploreURL)
     }
 
+    @MainActor
     private static func allCookies(in store: WKHTTPCookieStore) async -> [HTTPCookie] {
         await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
             store.getAllCookies { cookies in
@@ -168,6 +178,7 @@ final class XHSWebBridge: NSObject {
         }
     }
 
+    @MainActor
     private static func setCookie(_ cookie: HTTPCookie, in store: WKHTTPCookieStore) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             // setCookie 的 completionHandler 不带参数（没有 error）
@@ -179,6 +190,7 @@ final class XHSWebBridge: NSObject {
 
     // MARK: - 在页面上下文执行 JS
 
+    @MainActor
     func run(_ js: String, arguments: [String: Any] = [:], timeout: TimeInterval = 20) async -> String {
         await withTaskGroup(of: String.self) { group in
             group.addTask { [weak self] in
@@ -218,6 +230,7 @@ final class XHSWebBridge: NSObject {
     """
 
     /// 等隐藏 WebView 挂载（启动时桥比视图先跑）
+    @MainActor
     func waitUntilMounted(timeout: TimeInterval = 6) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -227,6 +240,7 @@ final class XHSWebBridge: NSObject {
         return webView != nil
     }
 
+    @MainActor
     func waitUntilReady(timeout: TimeInterval = 25) async -> Bool {
         guard webView != nil else {
             kernelText = "未挂载"
@@ -255,6 +269,7 @@ final class XHSWebBridge: NSObject {
     }
 
     /// 加载指定页面并等它就绪；就绪后顺手把 cookie 快照进钥匙串（会话 cookie 会被换新）。
+    @MainActor
     func loadPage(_ urlString: String) async -> Bool {
         load(urlString)
         let ready = await waitUntilReady(timeout: 30)
@@ -648,6 +663,7 @@ final class XHSWebBridge: NSObject {
     // MARK: - 私有
 
     @discardableResult
+    @MainActor
     func perform(_ js: String, arguments: [String: Any] = [:]) async -> String {
         isBusy = true
         lastResult = "运行中…"
@@ -661,11 +677,13 @@ final class XHSWebBridge: NSObject {
     // MARK: - 空闲休眠（省内存与电量）
 
     /// 记录一次活动，并把休眠定时器重新计时
+    @MainActor
     func touch() {
         lastActivityAt = Date()
         scheduleIdleSleep()
     }
 
+    @MainActor
     private func scheduleIdleSleep() {
         idleTask?.cancel()
         guard idleTimeout > 0 else {
@@ -673,14 +691,15 @@ final class XHSWebBridge: NSObject {
             return
         }
         let timeout = idleTimeout
-        idleTask = Task { [weak self] in
+        idleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            await MainActor.run { self.sleep() }
+            self.sleep()
         }
     }
 
     /// 把隐藏 WebView 挂到 about:blank：WebContent 进程可以被回收，页面里的定时器与视频全部停掉。
+    @MainActor
     func sleep() {
         guard !isAsleep, !userFacingActive, let webView else { return }
         isAsleep = true
@@ -689,6 +708,7 @@ final class XHSWebBridge: NSObject {
         webView.load(URLRequest(url: URL(string: "about:blank")!))
     }
 
+    @MainActor
     func wake() {
         guard isAsleep else { return }
         isAsleep = false
