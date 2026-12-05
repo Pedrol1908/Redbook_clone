@@ -313,7 +313,12 @@ struct LoginView: View {
         model.isLoggingIn = true
         model.errorText = nil
         let result = await bridge.submitSMSCode(model.code)
-        if result.ok || await bridge.checkLoggedIn() {
+        // 不能写成 result.ok || await ...：|| 右边是 autoclosure，不接受 await
+        var success = result.ok
+        if !success {
+            success = await bridge.checkLoggedIn()
+        }
+        if success {
             await finish()
             model.isLoggingIn = false
             return
