@@ -64,6 +64,16 @@ final class JSCSigner {
             }
             context.setObject(unsafeBitCast(done, to: AnyObject.self), forKeyedSubscript: "__nativeSignerDone" as NSString)
 
+            // JSC 没有定时器：SDK 里任何 Promise.race(超时) 都靠这里推进
+            let setTimer: @convention(block) (String, Double) -> Void = { [weak self] id, ms in
+                guard let self else { return }
+                let delay = max(0, ms) / 1000.0
+                self.queue.asyncAfter(deadline: .now() + delay) {
+                    _ = self.ctx?.objectForKeyedSubscript("__nativeTimerFire")?.call(withArguments: [id])
+                }
+            }
+            context.setObject(unsafeBitCast(setTimer, to: AnyObject.self), forKeyedSubscript: "__nativeSetTimer" as NSString)
+
             _ = context.evaluateScript(runtime)
             let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modulesJSON])
             if let json = result?.toString(), let data = json.data(using: .utf8),

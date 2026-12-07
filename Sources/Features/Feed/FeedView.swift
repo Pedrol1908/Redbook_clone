@@ -136,17 +136,17 @@ struct FeedView: View {
             Spacer(minLength: 0)
 
             Button {
-                environment.showSearch = true
+                environment.selectedTab = .compose
                 Haptics.tap()
             } label: {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: "plus")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Theme.Color.primaryText)
                     .frame(width: 32, height: 32)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("搜索")
+            .accessibilityLabel("发布")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -270,6 +270,10 @@ struct FeedView: View {
                 sidebarRow("浏览记录", icon: "clock.arrow.circlepath") { sheetKind = .history }
                 sidebarRow("我的收藏", icon: "star") { sheetKind = .collected }
                 sidebarRow("赞过", icon: "heart") { sheetKind = .liked }
+                sidebarRow("我的草稿", icon: "doc.text") {
+                    showSidebar = false
+                    environment.selectedTab = .compose
+                }
 
                 Divider().padding(.vertical, Theme.Spacing.s)
 

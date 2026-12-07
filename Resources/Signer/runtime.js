@@ -125,10 +125,25 @@
   if (!g.atob) g.atob = function (s) { return s; };
   if (!g.btoa) g.btoa = function (s) { return s; };
   if (!g.crypto) g.crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; } };
-  if (!g.setTimeout) g.setTimeout = function () { return 0; };
-  if (!g.clearTimeout) g.clearTimeout = noop;
-  if (!g.setInterval) g.setInterval = function () { return 0; };
-  if (!g.clearInterval) g.clearInterval = noop;
+  // JSC 没有定时器：桥到宿主，否则 SDK 里任何 Promise.race(超时) 都会永久挂起
+  var timerSeq = 0;
+  var timers = {};
+  g.setTimeout = function (fn, ms) {
+    var id = 't' + (++timerSeq);
+    if (typeof fn === 'function') timers[id] = fn;
+    try { __nativeSetTimer(id, Number(ms) || 0); } catch (e) {}
+    return id;
+  };
+  g.clearTimeout = function (id) { delete timers[id]; };
+  g.setInterval = function (fn, ms) { return g.setTimeout(fn, ms); };
+  g.clearInterval = function (id) { delete timers[id]; };
+  g.__nativeTimerFire = function (id) {
+    var fn = timers[id];
+    if (!fn) return;
+    delete timers[id];
+    try { fn(); } catch (e) {}
+  };
+  if (!g.queueMicrotask) g.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
 
   // ---- 迷你 webpack ----
   var mods = null;
@@ -227,16 +242,23 @@
     }
     var http = g.__xhsHttp;
     var cfg = mkCfg(path, body);
+    var finished = false;
+    function finish(payload) {
+      if (finished) return;
+      finished = true;
+      g.__nativeSignerDone(cbId, JSON.stringify(payload));
+    }
+    function collect(c) {
+      var out = {};
+      var h = (c && c.headers) || {};
+      for (var k in h) if (Object.prototype.hasOwnProperty.call(h, k)) out[k] = String(h[k]);
+      return out;
+    }
+    // 兜底：拦截器里若有永不 resolve 的等待，也要把头回传出去
+    g.setTimeout(function () { finish({ headers: collect(cfg), note: 'timeout-fallback' }); }, 6000);
     runHandlers(http.interceptors.request, cfg)
       .then(function (c) { return runHandlers(http.interceptors.dispatch, c); })
-      .then(function (c) {
-        var out = {};
-        var h = c.headers || {};
-        for (var k in h) if (Object.prototype.hasOwnProperty.call(h, k)) out[k] = String(h[k]);
-        g.__nativeSignerDone(cbId, JSON.stringify({ headers: out }));
-      })
-      .catch(function (e) {
-        g.__nativeSignerDone(cbId, JSON.stringify({ error: String((e && e.message) || e) }));
-      });
+      .then(function (c) { finish({ headers: collect(c) }); })
+      .catch(function (e) { finish({ error: String((e && e.message) || e) }); });
   };
 }).call(this);
