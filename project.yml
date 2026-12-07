@@ -8,6 +8,15 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+  configs:
+    Release:
+      # 体积优先：-Osize 比默认 -O 小 10~25%，SwiftUI 场景性能损失可忽略
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      DEPLOYMENT_POSTPROCESSING: YES
+      GCC_SYMBOLS_PRIVATE_EXTERN: YES
 targets:
   XHSClone:
     type: application
