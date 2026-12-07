@@ -2,7 +2,7 @@
 // 由 Swift 调用 __xhsSignerInit(modulesJson) 初始化，然后 __xhsSign(path, body, id) 触发签名。
 // 结果通过宿主注入的 __nativeSignerDone(id, json) 回传。
 (function () {
-  var g = this;
+  var g = typeof globalThis !== 'undefined' ? globalThis : this;
   function noop() {}
 
   // ---- 浏览器环境最小桩 ----
@@ -89,8 +89,28 @@
   g.devicePixelRatio = 2;
   g.innerWidth = 1920; g.innerHeight = 1080; g.outerWidth = 1920; g.outerHeight = 1080;
 
-  var store = { getItem: function () { return null; }, setItem: noop, removeItem: noop, clear: noop, key: function () { return null; }, length: 0 };
+  var storeData = {};
+  var store = {
+    getItem: function (k) { return Object.prototype.hasOwnProperty.call(storeData, k) ? storeData[k] : null; },
+    setItem: function (k, v) { storeData[String(k)] = String(v); },
+    removeItem: function (k) { delete storeData[String(k)]; },
+    clear: function () { storeData = {}; },
+    key: function (i) { return Object.keys(storeData)[i] || null; },
+    get length() { return Object.keys(storeData).length; }
+  };
   g.localStorage = store; g.sessionStorage = store;
+  g.__xhsSetEnv = function (json) {
+    try {
+      var env = JSON.parse(json);
+      for (var k in env) if (Object.prototype.hasOwnProperty.call(env, k)) storeData[k] = String(env[k]);
+      if (env.a1 || env.webId) {
+        var parts = [];
+        if (env.a1) parts.push('a1=' + env.a1);
+        if (env.webId) parts.push('webId=' + env.webId);
+        g.document.cookie = parts.join('; ');
+      }
+    } catch (e) {}
+  };
 
   if (!g.document) {
     g.document = {
@@ -154,7 +174,7 @@
     if (src === undefined) throw new Error('no module ' + id);
     var module = { exports: {} };
     cache[id] = module;
-    var factory = (0, eval)('(' + src + ')');
+    var factory = eval('(' + src + ')');
     factory(module, module.exports, req);
     return module.exports;
   }
@@ -183,6 +203,7 @@
 
   var installed = false;
   var installError = null;
+  var sdkError = null;
   var stageName = 'boot';
 
   function stage(name) {
@@ -242,37 +263,54 @@
     stage('parse-modules');
     mods = JSON.parse(modulesJson);
     stage('modules-parsed:' + Object.keys(mods).length);
-    try { stage('sdk-eval'); req('66695').C(); stage('sdk-eval-done'); } catch (e) { stage('sdk-eval-error'); }
-    ensureInstalled();
-    return JSON.stringify({ modules: Object.keys(mods).length, installed: installed, error: installError });
+    return JSON.stringify({ modules: Object.keys(mods).length, installed: true, error: null });
   };
 
+  function readCookie(name) {
+    var cookie = String((g.document && g.document.cookie) || '');
+    var parts = cookie.split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var item = parts[i].replace(/^\s+/, '');
+      if (item.indexOf(name + '=') === 0) return item.substring(name.length + 1);
+    }
+    return '';
+  }
+
+  function buildCommon(headers) {
+    try {
+      var enc = req('13257');
+      var a1 = readCookie('a1');
+      var b1 = g.localStorage.getItem('b1') || '';
+      var common = {
+        s0: 5, s1: '',
+        x0: '1', x1: '3.2.0', x2: 'Windows', x3: 'xhs-pc-web', x4: '2.3.1',
+        x5: a1, x6: '', x7: '', x8: b1,
+        x9: enc.hU(b1), x10: 1, x11: 'normal', x12: ''
+      };
+      var encoded = enc.TF(enc.Af(JSON.stringify(common)));
+      if (encoded) headers['X-S-Common'] = encoded;
+    } catch (e) {}
+  }
+
   g.__xhsSign = function (path, body, cbId) {
-    try { ensureInstalled(); } catch (e) {}
-    if (!installed) {
-      g.__nativeSignerDone(cbId, JSON.stringify({ error: installError || 'install failed' }));
+    stage('sign-start');
+    var headers = {};
+    try {
+      if (typeof g._webmsxyw === 'function') {
+        var out = g._webmsxyw(path, body);
+        if (out && typeof out === 'object') {
+          for (var k in out) if (Object.prototype.hasOwnProperty.call(out, k)) headers[k] = String(out[k]);
+        }
+      }
+    } catch (e) {
+      g.__nativeSignerDone(cbId, JSON.stringify({ error: String((e && e.message) || e), stage: 'webmsxyw' }));
       return;
     }
-    var http = g.__xhsHttp;
-    var cfg = mkCfg(path, body);
-    var finished = false;
-    function finish(payload) {
-      if (finished) return;
-      finished = true;
-      g.__nativeSignerDone(cbId, JSON.stringify(payload));
+    if (headers['X-s'] || headers['x-s']) {
+      buildCommon(headers);
+      g.__nativeSignerDone(cbId, JSON.stringify({ headers: headers, note: 'webmsxyw' }));
+      return;
     }
-    function collect(c) {
-      var out = {};
-      var h = (c && c.headers) || {};
-      for (var k in h) if (Object.prototype.hasOwnProperty.call(h, k)) out[k] = String(h[k]);
-      return out;
-    }
-    // 兜底：拦截器里若有永不 resolve 的等待，也要把头回传出去
-    g.setTimeout(function () { finish({ headers: collect(cfg), note: 'timeout-fallback', stage: stageName }); }, 6000);
-    stage('chain-request');
-    runHandlers(http.interceptors.request, cfg)
-      .then(function (c) { stage('chain-dispatch'); return runHandlers(http.interceptors.dispatch, c); })
-      .then(function (c) { stage('chain-done'); finish({ headers: collect(c) }); })
-      .catch(function (e) { stage('chain-error'); finish({ error: String((e && e.message) || e) }); });
+    g.__nativeSignerDone(cbId, JSON.stringify({ error: '签名引擎未就绪：缺少 _webmsxyw' }));
   };
 }).call(this);

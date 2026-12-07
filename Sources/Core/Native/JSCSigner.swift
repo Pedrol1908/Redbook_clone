@@ -71,6 +71,25 @@ final class JSCSigner {
 
         guard let runtime = loadString("runtime", "js") else { return "找不到 runtime.js" }
         _ = context.evaluateScript(runtime)
+
+        // 安全脚本前置：ds + 三个 as 脚本定义 window._webmsxyw（等价于官方 signer 页面的脚本顺序）
+        for name in ["acs_ds", "acs_04b", "acs_a9ef", "acs_6545"] {
+            if let code = loadString(name, "js") {
+                _ = context.evaluateScript(code)
+            }
+        }
+
+        // 设备身份注入：a1 / webId 持久化，JS 侧写入 document.cookie / localStorage
+        let env: [String: String] = [
+            "a1": DeviceFingerprint.a1,
+            "webId": DeviceFingerprint.webId,
+            "b1": DeviceFingerprint.b1,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: env),
+           let json = String(data: data, encoding: .utf8) {
+            _ = context.objectForKeyedSubscript("__xhsSetEnv")?.call(withArguments: [json])
+        }
+
         guard let modules = loadString("fe_modules", "json") else { return "找不到 fe_modules.json" }
 
         let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modules])
@@ -82,7 +101,7 @@ final class JSCSigner {
 
     // MARK: - 自检
 
-    func selfTest() -> String {
+    func selfTest(cookieHeader: String = "") -> String {
         var lines: [String] = []
         let id = nextId()
         let sem = DispatchSemaphore(value: 0)
@@ -145,19 +164,59 @@ final class JSCSigner {
             lines.append("X-S-Common：缺失")
         }
 
-        lines.append(httpProbe(headers: headers))
+        lines.append(httpProbe(headers: headers, cookieHeader: cookieHeader))
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: - 对外签名
+
+    /// 给原生请求生成签名头：path 包含 query，body 传原始 JSON 字符串。
+    /// 全程在串行签名队列执行；官方 JS 卡死时最多等 20 秒。
+    func sign(path: String, body: String) async throws -> [String: String] {
+        let id = nextId()
+        let result: String = await withCheckedContinuation { continuation in
+            lock.lock()
+            pending[id] = { json in continuation.resume(returning: json) }
+            lock.unlock()
+
+            queue.async { [self] in
+                let initResult = prepareOnQueue()
+                guard prepared, let context = ctx else {
+                    complete(id, "{\"error\":\"初始化失败：\(initResult)\"}")
+                    return
+                }
+                _ = context.objectForKeyedSubscript("__xhsSign")?
+                    .call(withArguments: [path, body, id])
+            }
+
+            queue.asyncAfter(deadline: .now() + 20) { [self] in
+                complete(id, "{\"error\":\"签名超时\"}")
+            }
+        }
+
+        guard let data = result.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw XHSSignError.sidecarUnreachable("签名返回无法解析")
+        }
+        if let error = object["error"] as? String {
+            throw XHSSignError.sidecarUnreachable(error)
+        }
+        let headers = object["headers"] as? [String: String] ?? [:]
+        guard !headers.isEmpty else {
+            throw XHSSignError.templateMissingFields(["X-s", "X-S-Common"])
+        }
+        return headers
     }
 
     // MARK: - 真实请求探针
 
-    private func httpProbe(headers: [String: String]) -> String {
-        guard let url = URL(string: "https://edith.xiaohongshu.com/api/sns/web/v1/homefeed") else {
+    private func httpProbe(headers: [String: String], cookieHeader: String, path: String = "/api/sns/web/v1/homefeed", body: String = JSCSigner.homeFeedBody) -> String {
+        guard let url = URL(string: "https://edith.xiaohongshu.com" + path) else {
             return "HTTP：URL 构造失败"
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.httpBody = Self.homeFeedBody.data(using: .utf8)
+        request.httpBody = body.data(using: .utf8)
         request.timeoutInterval = 12
         request.setValue("application/json;charset=UTF-8", forHTTPHeaderField: "content-type")
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "accept")
@@ -166,6 +225,9 @@ final class JSCSigner {
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "user-agent")
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
+        }
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
         let sem = DispatchSemaphore(value: 0)

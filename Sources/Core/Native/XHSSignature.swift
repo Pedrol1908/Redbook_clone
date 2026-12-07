@@ -91,7 +91,10 @@ struct DisabledSigner: XHSSigner {
 }
 
 enum SignatureFactory {
-    /// 网页签名：默认路径，不需要越狱
+    /// JavaScriptCore 签名：原生内核默认路径，全程不创建 WKWebView
+    static func native() -> XHSSigner { JSCSignerAdapter() }
+
+    /// 网页签名：仅调试兜底，需要隐藏 WebView
     static func web(bridge: XHSWebBridge) -> XHSSigner {
         WebSigner(
             sign: { path, body in await bridge.webSignature(path: path, body: body) },

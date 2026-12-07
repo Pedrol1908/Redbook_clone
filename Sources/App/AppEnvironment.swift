@@ -1,17 +1,19 @@
 import Foundation
 import Observation
 
-/// 依赖容器：数据源、仓储、埋点、设置、账号。
-/// 数据源可热切换（设置页开关），UI 层不感知。
+/// 依赖容器：内核、仓储、埋点、设置、账号。
+/// 数据源通过 NativeKernel 契约热切换，UI 层不感知。
 ///
-/// 启动路径刻意保持很轻：不碰数据库、不碰钥匙串以外的存储、不建 WebView。
-/// 隐藏 WebView 由 RootTabView 挂载，启动恢复在 bootstrap 里做，并且有 LaunchGuard 兜底。
+/// 启动路径刻意保持很轻：native 内核不创建 WKWebView，不碰数据库。
+/// WebBridge 只在网页兜底内核下挂载，并且有 LaunchGuard 兜底。
 @Observable
 final class AppEnvironment {
     private(set) var repository: NoteRepository
+    /// 当前内核（M0 契约）：native 默认，fixture / web / relay 均为可替换实现。
+    private(set) var kernel: any NativeKernel
     let telemetry: Telemetry
     let settings: AppSettings
-    /// 官方网页数据源桥（WKWebView 登录态 + 站点签名）。
+    /// 官方网页数据源桥：只在网页兜底内核下使用。
     let webBridge = XHSWebBridge()
     /// 官方网页数据源的完整能力（读写都走它），与当前选中的数据源无关。
     /// WebViewClient 本身无状态（xsec_token 存在进程级单例里），每次访问新建一个即可。
@@ -45,7 +47,9 @@ final class AppEnvironment {
         self.account = accountStore.load()
         self.savedAccounts = AccountVault.list()
         self.currentAccountId = AccountVault.current()
-        self.repository = Self.makeRepository(settings: settings, bridge: webBridge)
+        let kernel = Self.makeKernel(settings: settings, accountStore: accountStore, bridge: webBridge)
+        self.kernel = kernel
+        self.repository = NoteRepository(api: kernel.makeBrowseAPI())
         CrashReporter.mark("env init done, accounts=\(self.savedAccounts.count) safe=\(safeMode)")
 
         // 桥不关心 cookie 存哪儿：启动时问环境要，页面变化时交给环境落盘
@@ -67,6 +71,7 @@ final class AppEnvironment {
         let settings = AppSettings(defaults: defaults)
         settings.useFixtures = true
         settings.useWebSource = false
+        settings.useNativeAPI = false
         let environment = AppEnvironment(
             settings: settings,
             accountStore: AccountStore(defaults: defaults)
@@ -77,54 +82,48 @@ final class AppEnvironment {
         return environment
     }
 
-    /// 切换数据源后调用，重建仓储。
+    /// 切换数据源后调用，重建内核与仓储。
     func reloadDataSource() {
-        repository = Self.makeRepository(settings: settings, bridge: webBridge)
+        let kernel = Self.makeKernel(settings: settings, accountStore: accountStore, bridge: webBridge)
+        self.kernel = kernel
+        repository = NoteRepository(api: kernel.makeBrowseAPI())
         dataSourceVersion &+= 1
     }
 
-    private static func makeRepository(settings: AppSettings, bridge: XHSWebBridge) -> NoteRepository {
-        let api: any XHSAPI
-        if settings.useNativeAPI {
-            // 原生 JSON 接口：签名直接用页面里的官方函数（不需要越狱），cookie 复用网页登录态
-            let signer: XHSSigner
-            if settings.signatureTemplateJSON != nil || settings.signatureSidecarURL != nil {
-                signer = SignatureFactory.make(settings: settings)
-            } else {
-                signer = SignatureFactory.web(bridge: bridge)
-            }
-            api = XHSNativeClient(signer: signer, cookieProvider: { await bridge.cookieSnapshot() })
-        } else if settings.useWebSource {
-            api = WebViewClient(bridge: bridge)
-        } else if settings.useFixtures {
-            api = FixtureClient()
-        } else {
-            api = XHSClient(transport: HTTPTransport(), tokenProvider: RelayTokenProvider(settings: settings))
-        }
-        return NoteRepository(api: api)
+    /// 按设置装配内核：fixture > web 兜底 > native（默认）> 中转服务。
+    private static func makeKernel(settings: AppSettings, accountStore: AccountStore, bridge: XHSWebBridge) -> any NativeKernel {
+        if settings.useFixtures { return FixtureKernel() }
+        if settings.useWebSource { return WebKernel(bridge: bridge, accountStore: accountStore) }
+        if settings.useNativeAPI { return NativeBrowseKernel(settings: settings, accountStore: accountStore) }
+        return RelayKernel(settings: settings)
     }
 
     // MARK: - 启动 / 账号
 
-    /// 启动流程：等隐藏 WebView 挂载 → 恢复 cookie（桥内部做）→ 读登录态。
+    /// 启动流程：native 内核只恢复本地会话；网页兜底内核才等 WebView 挂载。
     @MainActor
     func bootstrap() async {
         guard !isBootstrapping, !safeMode else { return }
         isBootstrapping = true
         defer { isBootstrapping = false }
-        CrashReporter.mark("bootstrap start")
-        _ = await webBridge.waitUntilMounted(timeout: 8)
-        CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
-        await refreshAccount(reloadPage: false)
-        CrashReporter.mark("bootstrap done, loggedIn=\(account?.isLoggedIn ?? false)")
-        await refreshUnread()
-        // 走到这里说明网页内核这段路是通的，下次启动不用再进安全模式
+        CrashReporter.mark("bootstrap start kernel=\(kernel.kind.rawValue)")
+        if kernel.kind == .web {
+            _ = await webBridge.waitUntilMounted(timeout: 8)
+            CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
+            await refreshAccount(reloadPage: false)
+            await refreshUnread()
+        } else {
+            await kernel.start()
+            account = await kernel.loadAccount()
+        }
+        CrashReporter.mark("bootstrap done kernel=\(kernel.kind.rawValue) loggedIn=\(account?.isLoggedIn ?? false)")
         LaunchGuard.finish()
     }
 
     /// 读消息未读数（给 Dock 角标）
     @MainActor
     func refreshUnread() async {
+        guard kernel.kind == .web else { unreadCount = 0; return }
         let count = await webBridge.readUnreadCount()
         unreadCount = max(0, count)
     }
@@ -164,14 +163,15 @@ final class AppEnvironment {
         isAddingAccount = false
     }
 
-    /// 网页登录完成后调用：切到官方数据源、存 cookie、回首页。
-    /// 版本号放到最后再 +1：等账号读完再让列表刷新，避免和登录页的 WebView 抢同一个页面上下文。
+    /// 登录完成后调用：把官方页面拿到的 cookie 落进钥匙串，再切回 native 内核。
+    /// 登录页可以只是临时 WebView 验证层，数据与浏览仍然走原生内核。
     @MainActor
     func completeLogin() async {
-        settings.useWebSource = true
-        settings.useFixtures = false
         await webBridge.snapshotCookies()
         await refreshAccount(reloadPage: true)
+        settings.useNativeAPI = true
+        settings.useWebSource = false
+        settings.useFixtures = false
         isAddingAccount = false
         reloadDataSource()
         selectedTab = .feed
@@ -216,6 +216,7 @@ final class AppEnvironment {
     @MainActor
     private func persistCookies(_ cookies: [HTTPCookie]) async {
         guard let id = currentAccountId, !cookies.isEmpty else { return }
+        DeviceFingerprint.adopt(from: cookies)
         AccountVault.updateCookies(cookies.map(StoredCookie.init), for: id)
         savedAccounts = AccountVault.list()
     }
@@ -287,6 +288,7 @@ final class AppSettings {
         static let useWebSource = "xhs.settings.useWebSource"
         static let prefersReducedGlass = "xhs.settings.prefersReducedGlass"
         static let useNativeAPI = "xhs.settings.useNativeAPI"
+        static let kernelGeneration = "xhs.settings.kernelGeneration"
         static let signTemplate = "xhs.settings.signTemplate"
         static let signSidecar = "xhs.settings.signSidecar"
     }
@@ -294,14 +296,23 @@ final class AppSettings {
     private let defaults: UserDefaults
     private var storedUseFixtures: Bool
     private var storedUseWebSource: Bool
+    private var storedUseNativeAPI: Bool
     private var storedPrefersReducedGlass: Bool
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        // 首次启动默认走官方网页数据源：这个 App 的定位就是看官方内容
-        storedUseWebSource = defaults.object(forKey: Keys.useWebSource) as? Bool ?? true
         storedUseFixtures = defaults.object(forKey: Keys.useFixtures) as? Bool ?? false
+        storedUseWebSource = defaults.object(forKey: Keys.useWebSource) as? Bool ?? false
+        storedUseNativeAPI = defaults.object(forKey: Keys.useNativeAPI) as? Bool ?? true
         storedPrefersReducedGlass = defaults.object(forKey: Keys.prefersReducedGlass) as? Bool ?? false
+        // 内核代际迁移：2026-12-07 起默认原生内核，老安装的网页开关一次性重置。
+        if defaults.integer(forKey: Keys.kernelGeneration) < 1 {
+            storedUseNativeAPI = true
+            storedUseWebSource = false
+            defaults.set(true, forKey: Keys.useNativeAPI)
+            defaults.set(false, forKey: Keys.useWebSource)
+            defaults.set(1, forKey: Keys.kernelGeneration)
+        }
     }
 
     /// true 时走 Resources/Fixtures，不发真实请求。
@@ -319,13 +330,24 @@ final class AppSettings {
         set {
             storedUseWebSource = newValue
             defaults.set(newValue, forKey: Keys.useWebSource)
+            if newValue {
+                storedUseNativeAPI = false
+                defaults.set(false, forKey: Keys.useNativeAPI)
+            }
         }
     }
 
-    /// true 时走原生接口（需要先配好签名）
+    /// true 时走原生内核（默认）：JSC 签名 + URLSession，不创建 WKWebView。
     var useNativeAPI: Bool {
-        get { defaults.bool(forKey: Keys.useNativeAPI) }
-        set { defaults.set(newValue, forKey: Keys.useNativeAPI) }
+        get { storedUseNativeAPI }
+        set {
+            storedUseNativeAPI = newValue
+            defaults.set(newValue, forKey: Keys.useNativeAPI)
+            if newValue {
+                storedUseWebSource = false
+                defaults.set(false, forKey: Keys.useWebSource)
+            }
+        }
     }
 
     /// 抓包得到的 header 模板（JSON 字符串）

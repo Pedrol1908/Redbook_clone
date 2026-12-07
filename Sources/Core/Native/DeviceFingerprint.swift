@@ -7,10 +7,12 @@ enum DeviceFingerprint {
     private static let a1Key = "xhs.device.a1"
     private static let webIdKey = "xhs.device.webid"
     private static let deviceIdKey = "xhs.device.id"
+    private static let b1Key = "xhs.device.b1"
 
     static var a1: String { persisted(a1Key, length: 52) }
     static var webId: String { persisted(webIdKey, length: 32) }
     static var deviceId: String { persisted(deviceIdKey, length: 36) }
+    static var b1: String { persisted(b1Key, length: 32) }
 
     private static func persisted(_ key: String, length: Int) -> String {
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
@@ -30,6 +32,16 @@ enum DeviceFingerprint {
         return result
     }
 
+    /// 登录/网页会话拿到官方 cookie 后，把官方的 a1 / webId 接管为本机设备身份，避免网页会话与签名用的 a1 不一致。
+    static func adopt(from cookies: [HTTPCookie]) {
+        if let value = cookies.first(where: { $0.name == "a1" })?.value, !value.isEmpty {
+            UserDefaults.standard.set(value, forKey: a1Key)
+        }
+        if let value = cookies.first(where: { $0.name == "webId" || $0.name == "webid" })?.value, !value.isEmpty {
+            UserDefaults.standard.set(value, forKey: webIdKey)
+        }
+    }
+
     /// 常用公共参数（xy-common-params / xy-platform-info 的原料）
     static var commonParams: [String: String] {
         [
@@ -38,7 +50,8 @@ enum DeviceFingerprint {
             "version": "9.57",
             "device_id": deviceId,
             "a1": a1,
-            "webId": webId
+            "webId": webId,
+            "b1": b1
         ]
     }
 }

@@ -183,17 +183,17 @@ final class XHSNativeClient: XHSAPI {
         for (key, value) in signed {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        // x-s-common 没在签名结果里时，从 cookie 补
+        // Cookie 始终带上（登录态 + a1/webId）；x-s-common 只在签名结果缺失时从 cookie 补
+        let cookies = await cookieProvider()
         if request.value(forHTTPHeaderField: "x-s-common") == nil,
            request.value(forHTTPHeaderField: "X-s-common") == nil {
-            let cookies = await cookieProvider()
             if let common = cookies.first(where: { $0.name == "x-s-common" })?.value {
                 request.setValue(common, forHTTPHeaderField: "x-s-common")
             }
-            let cookieHeader = cookies.map { $0.name + "=" + $0.value }.joined(separator: "; ")
-            if !cookieHeader.isEmpty {
-                request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-            }
+        }
+        let cookieHeader = cookies.map { $0.name + "=" + $0.value }.joined(separator: "; ")
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
         let (data, response) = try await session.data(for: request)

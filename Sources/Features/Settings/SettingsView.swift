@@ -120,8 +120,16 @@ struct SettingsView: View {
                 Button {
                     isSigning = true
                     signerReport = "运行中…"
+                    let cookieHeader: String = {
+                        if let id = environment.currentAccountId ?? AccountVault.current() {
+                            return AccountVault.cookies(for: id)
+                                .map { "\($0.name)=\($0.value)" }
+                                .joined(separator: "; ")
+                        }
+                        return ""
+                    }()
                     Task.detached {
-                        let report = JSCSigner.shared.selfTest()
+                        let report = JSCSigner.shared.selfTest(cookieHeader: cookieHeader)
                         await MainActor.run {
                             signerReport = report
                             isSigning = false
@@ -156,7 +164,7 @@ struct SettingsView: View {
 
             Section("关于") {
                 LabeledContent("版本", value: Self.versionText)
-                LabeledContent("接口来源", value: "官方网页（WKWebView 登录态）")
+                LabeledContent("接口来源", value: environment.kernel.displayName)
                 LabeledContent("设计规范", value: "iOS 26 Liquid Glass")
                 Text("只做三件事：浏览笔记、看详情评论、手机号登录。发布、私信、直播、购物都不在范围内。")
                     .font(Theme.Typography.meta)

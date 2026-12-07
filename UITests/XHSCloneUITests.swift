@@ -53,14 +53,14 @@ final class XHSCloneUITests: XCTestCase {
         }
     }
 
-    /// 真实启动路径：隐藏 WebView + 钥匙串 + 磁盘缓存 + 启动恢复，全部都要跑一遍，不能崩。
+    /// 真实启动路径：native 内核 + 钥匙串 + 启动恢复，全部都要跑一遍，不能崩。
     /// 之前的冒烟测试只跑 fixture，覆盖不到这条路。
     func testRealLaunchDoesNotCrash() throws {
         let app = XCUIApplication()
         app.launchArguments = []
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "真实启动路径一打开就崩了")
-        // 等启动恢复跑完：挂载 WebView、恢复 cookie、读登录态
+        // 等启动恢复跑完：native 内核恢复 cookie 与本地账号
         sleep(20)
         XCTAssertEqual(app.state, .runningForeground, "启动恢复过程中崩了")
     }

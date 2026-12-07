@@ -353,7 +353,7 @@ struct FeedView: View {
                     .multilineTextAlignment(.center)
                 Button("重试") { Task { await refresh() } }
                     .buttonStyle(.borderedProminent)
-                if environment.settings.useWebSource && environment.account?.isLoggedIn != true {
+                if environment.account?.isLoggedIn != true {
                     Button("登录小红书") { showLogin = true }
                         .buttonStyle(.bordered)
                 }

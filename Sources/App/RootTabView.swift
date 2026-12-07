@@ -55,7 +55,7 @@ struct RootTabView: View {
         .overlay(alignment: .top) {
             if environment.safeMode { safeModeBanner }
         }
-        .onAppear { CrashReporter.mark("root appear") }
+        .onAppear { CrashReporter.mark("root appear kernel=\(environment.kernel.kind.rawValue)") }
         .onChange(of: environment.selectedTab) { _, tab in
             visited.insert(tab)
             guard tab == .inbox else { return }
@@ -63,14 +63,14 @@ struct RootTabView: View {
         }
         .task {
             guard !isUITest else { return }
-            try? await Task.sleep(nanoseconds: 500_000_000)
             guard !environment.safeMode else { return }
-            mountWebView = true
+            // M0：只有网页兜底内核才挂 WKWebView；native 内核启动到首页全程零 WebView。
+            mountWebView = environment.kernel.kind == .web
             await environment.bootstrap()
         }
         .onChange(of: environment.safeMode) { _, isSafe in
             if !isSafe {
-                mountWebView = true
+                mountWebView = environment.kernel.kind == .web
                 Task { await environment.bootstrap() }
             }
         }

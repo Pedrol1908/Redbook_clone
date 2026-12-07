@@ -14,6 +14,8 @@ struct WebViewHost: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
     func makeUIView(context: Context) -> WKWebView {
+        // M0 验收：native 内核启动到首页时，日志里不应出现这一行。
+        CrashReporter.mark("WKWebView created by WebViewHost")
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: config)

@@ -2,6 +2,8 @@
 
 小红书风格的原生 iOS 客户端（**只读浏览版**）。SwiftUI + **iOS 26 起**，直接用系统 Liquid Glass（系统 TabView + `.glassEffect`）。
 
+> **2026-12-07 内核转向**：浏览链路改为「官方接口 + JSC 签名 + 原生 SwiftUI」，不再以官网 Web（WKWebView）当内核。开工顺序、接口清单与验收标准见 [Docs/native-kernel-start-plan.md](Docs/native-kernel-start-plan.md)。
+
 - 数据源：JustOneAPI 小红书只读四接口（搜索 / 详情 / 评论 / 回复），经自建中转服务转发，客户端不持有 Token
 - 设计参考：Apple *Graphics, Drawing and Animation*、*Adopting Liquid Glass*
 - 工程结构参考：MeloX（仅借鉴分层与多端组织，未复制任何 GPLv3 代码）
