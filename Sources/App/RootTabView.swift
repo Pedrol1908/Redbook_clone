@@ -1,8 +1,10 @@
 import SwiftUI
 
+/// 极简壳：只留「首页」和「我」。搜索做成独立浮层，发布 / 消息 / 直播一律不做。
+/// 悬浮 Dock 走 Liquid Glass，内容区保持不透明。
 struct RootTabView: View {
     enum AppTab: Hashable {
-        case feed, search, compose, inbox, profile
+        case feed, profile
     }
 
     @Environment(AppEnvironment.self) private var environment
@@ -19,15 +21,6 @@ struct RootTabView: View {
             TabView(selection: $env.selectedTab) {
                 Tab("首页", systemImage: "house", value: AppTab.feed) {
                     FeedView()
-                }
-                Tab("搜索", systemImage: "magnifyingglass", value: AppTab.search) {
-                    SearchView()
-                }
-                Tab("发布", systemImage: "plus.circle", value: AppTab.compose) {
-                    ComposeView()
-                }
-                Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
-                    InboxView()
                 }
                 Tab("我", systemImage: "person", value: AppTab.profile) {
                     ProfileView()
@@ -46,6 +39,9 @@ struct RootTabView: View {
             }
 
             dock
+        }
+        .sheet(isPresented: $env.showSearch) {
+            SearchView()
         }
         .overlay(alignment: .top) {
             if environment.safeMode {
@@ -70,14 +66,9 @@ struct RootTabView: View {
             guard phase != .active, mountWebView else { return }
             Task { await environment.webBridge.snapshotCookies() }
         }
-        .onChange(of: environment.selectedTab) { _, tab in
-            guard tab == .inbox else { return }
-            Task { await environment.refreshUnread() }
-        }
     }
 
-    // MARK: - 悬浮 Dock：胶囊（4 个入口）+ 右侧独立圆形搜索
-    // 距底部的距离沿用系统 TabBar 的观感，没有再往下压。
+    // MARK: - 悬浮 Dock：胶囊（首页 / 我）+ 右侧独立圆形搜索
 
     private struct DockItem {
         let tab: AppTab
@@ -88,8 +79,6 @@ struct RootTabView: View {
     private var dockItems: [DockItem] {
         [
             DockItem(tab: .feed, icon: "house", label: "首页"),
-            DockItem(tab: .compose, icon: "plus.circle", label: "发布"),
-            DockItem(tab: .inbox, icon: "bubble.left", label: "消息"),
             DockItem(tab: .profile, icon: "person", label: "我")
         ]
     }
@@ -107,25 +96,25 @@ struct RootTabView: View {
                         Image(systemName: env.selectedTab == item.tab ? item.icon + ".fill" : item.icon)
                             .font(.system(size: 19, weight: .regular))
                             .foregroundStyle(env.selectedTab == item.tab ? Theme.Color.primaryText : Theme.Color.secondaryText)
-                            .frame(width: 56, height: 52)
+                            .frame(width: 64, height: 52)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.label)
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .glassEffect(.regular, in: Capsule())
 
             Spacer(minLength: 0)
 
             Button {
-                env.selectedTab = .search
-                Haptics.selection()
+                env.showSearch = true
+                Haptics.tap()
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(env.selectedTab == .search ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                    .foregroundStyle(Theme.Color.primaryText)
                     .frame(width: 52, height: 52)
                     .contentShape(Circle())
             }

@@ -42,7 +42,7 @@ struct FeedView: View {
                     sidebar
                 }
             }
-            .background(Theme.Color.background)
+            .background { AppBackdrop() }
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             // 系统导航栏整条隐藏：那层大玻璃条会和三个按钮叠在一起
             .toolbar(.hidden, for: .navigationBar)
@@ -136,17 +136,17 @@ struct FeedView: View {
             Spacer(minLength: 0)
 
             Button {
-                environment.selectedTab = .compose
+                environment.showSearch = true
                 Haptics.tap()
             } label: {
-                Image(systemName: "plus")
+                Image(systemName: "magnifyingglass")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Theme.Color.primaryText)
                     .frame(width: 32, height: 32)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("发布")
+            .accessibilityLabel("搜索")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -270,10 +270,6 @@ struct FeedView: View {
                 sidebarRow("浏览记录", icon: "clock.arrow.circlepath") { sheetKind = .history }
                 sidebarRow("我的收藏", icon: "star") { sheetKind = .collected }
                 sidebarRow("赞过", icon: "heart") { sheetKind = .liked }
-                sidebarRow("我的草稿", icon: "doc.text") {
-                    showSidebar = false
-                    environment.selectedTab = .compose
-                }
 
                 Divider().padding(.vertical, Theme.Spacing.s)
 

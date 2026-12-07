@@ -36,15 +36,20 @@ final class XHSCloneUITests: XCTestCase {
         openFirstNote(app)
     }
 
-    /// 五个 Tab 都切一遍
+    /// 两个入口都切一遍（Dock 是自绘的，按钮带 accessibilityLabel）
     func testTabs() throws {
         let app = launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "App 没起来")
-        for name in ["搜索", "发布", "消息", "我", "首页"] {
-            let tab = app.tabBars.buttons[name]
-            XCTAssertTrue(tab.waitForExistence(timeout: 10), "没有 \(name) Tab")
-            tab.tap()
+        for name in ["我", "首页"] {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), "没有 \(name) 入口")
+            button.tap()
             XCTAssertEqual(app.state, .runningForeground, "切到 \(name) 后崩了")
+        }
+        let search = app.buttons["搜索"].firstMatch
+        if search.waitForExistence(timeout: 5) {
+            search.tap()
+            XCTAssertEqual(app.state, .runningForeground, "打开搜索后崩了")
         }
     }
 

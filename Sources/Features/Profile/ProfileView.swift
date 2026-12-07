@@ -48,7 +48,7 @@ struct ProfileView: View {
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
-            .background(Theme.Color.background)
+            .background { AppBackdrop() }
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .navigationTitle("我")
             .navigationBarTitleDisplayMode(.inline)

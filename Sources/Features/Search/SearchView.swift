@@ -5,6 +5,7 @@ struct SearchView: View {
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
     @State private var columns = 2
+    @Environment(\.dismiss) private var dismiss
 
     private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
 
@@ -68,6 +69,11 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
