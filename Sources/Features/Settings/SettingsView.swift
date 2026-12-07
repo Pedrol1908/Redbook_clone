@@ -6,6 +6,8 @@ struct SettingsView: View {
     @State private var showLogin = false
     @State private var isWorking = false
     @State private var toast: String?
+    @State private var signerReport: String?
+    @State private var isSigning = false
 
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
@@ -110,6 +112,37 @@ struct SettingsView: View {
                 }
 
                 Text("添加账号会先把当前账号的 cookie 存进钥匙串，再把网页退回未登录态。左滑可以移除。")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+
+            Section("签名引擎（JavaScriptCore）") {
+                Button {
+                    isSigning = true
+                    signerReport = "运行中…"
+                    Task.detached {
+                        let report = JSCSigner.shared.selfTest()
+                        await MainActor.run {
+                            signerReport = report
+                            isSigning = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isSigning { ProgressView().controlSize(.small) }
+                        Text("跑一次签名自检")
+                    }
+                }
+                .disabled(isSigning)
+
+                if let signerReport {
+                    Text(signerReport)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .textSelection(.enabled)
+                }
+
+                Text("官方 fe-login 包的 635 个模块跑在 App 内的 JavaScriptCore 里，签名由官方代码自己算，不加载任何网页。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }
