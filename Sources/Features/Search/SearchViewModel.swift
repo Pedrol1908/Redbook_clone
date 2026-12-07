@@ -62,15 +62,17 @@ final class SearchViewModel {
     /// 历史落 UserDefaults，重启还在
     var history: [String] { SearchHistoryStore.shared.history() }
 
-    func loadHotWords(client: WebViewClient) async {
+    func loadHotWords(client: WebViewClient? = nil) async {
         if !hotWords.isEmpty { return }
-        let words = await client.hotWords()
-        if !words.isEmpty {
-            hotWords = words
-            SearchHistoryStore.shared.saveHotWords(words)
-        } else {
-            hotWords = SearchHistoryStore.shared.hotWords()
+        if let client {
+            let words = await client.hotWords()
+            if !words.isEmpty {
+                hotWords = words
+                SearchHistoryStore.shared.saveHotWords(words)
+                return
+            }
         }
+        hotWords = SearchHistoryStore.shared.hotWords()
     }
 
     func submit(repository: NoteRepository, telemetry: Telemetry, client: WebViewClient? = nil) async {
@@ -83,15 +85,10 @@ final class SearchViewModel {
         do {
             switch scope {
             case .notes:
-                let onlyVideo = media == .video
-                if let client, sort != .general || media != .all {
-                    notes = try await client.searchFiltered(keyword: query, sort: sort.apiValue, onlyVideo: onlyVideo)
-                } else {
-                    notes = try await repository.search(keyword: query, page: 1)
-                }
-                if media == .image {
-                    notes = notes.filter { !$0.isVideo }
-                }
+                var list = try await repository.search(keyword: query, page: 1)
+                if media == .video { list = list.filter { $0.isVideo } }
+                if media == .image { list = list.filter { !$0.isVideo } }
+                notes = list
                 users = []
                 topics = []
                 if notes.isEmpty { errorText = "没搜到笔记" }

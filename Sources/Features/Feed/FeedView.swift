@@ -60,7 +60,7 @@ struct FeedView: View {
             .refreshable { await refresh() }
             .task {
                 await model.load(repository: environment.repository)
-                await model.loadChannels(client: environment.webClient)
+                await model.loadChannels(client: environment.kernel.kind == .web ? environment.webClient : nil)
             }
             .onChange(of: environment.dataSourceVersion) { _, _ in
                 Task { await model.load(repository: environment.repository, force: true) }
@@ -69,11 +69,19 @@ struct FeedView: View {
                 Task {
                     switch newValue {
                     case .following:
-                        await model.loadFollowing(client: environment.webClient)
+                        if environment.kernel.kind == .web {
+                            await model.loadFollowing(client: environment.webClient)
+                        } else {
+                            await model.load(repository: environment.repository, force: true)
+                        }
                     case .recommend:
                         await model.load(repository: environment.repository, force: true)
                     case .city:
-                        await model.loadCity(client: environment.webClient, cityName: cityName)
+                        if environment.kernel.kind == .web {
+                            await model.loadCity(client: environment.webClient, cityName: cityName)
+                        } else {
+                            await model.load(repository: environment.repository, force: true)
+                        }
                     }
                 }
             }
@@ -155,9 +163,13 @@ struct FeedView: View {
 
     // MARK: - 顶部三段
 
+    private var visibleChannels: [FeedChannel] {
+        environment.kernel.kind == .web ? FeedChannel.allCases : [.recommend]
+    }
+
     private var channelSegments: some View {
         HStack(spacing: 20) {
-            ForEach(FeedChannel.allCases, id: \.self) { item in
+            ForEach(visibleChannels, id: \.self) { item in
                 let title = item == .city ? cityName : item.title
                 Button {
                     guard model.channel != item else { return }
@@ -217,7 +229,7 @@ struct FeedView: View {
                     ForEach(model.channels, id: \.self) { name in
                         Button {
                             Haptics.selection()
-                            Task { await model.selectChannel(name, client: environment.webClient) }
+                            Task { await model.selectChannel(name, repository: environment.repository, client: environment.kernel.kind == .web ? environment.webClient : nil) }
                         } label: {
                             Text(name)
                                 .font(Theme.Typography.scaled(14, weight: name == model.selectedChannel ? .semibold : .regular, relativeTo: .subheadline))
@@ -332,9 +344,17 @@ struct FeedView: View {
         case .recommend:
             await model.refresh(repository: environment.repository)
         case .following:
-            await model.loadFollowing(client: environment.webClient)
+            if environment.kernel.kind == .web {
+                await model.loadFollowing(client: environment.webClient)
+            } else {
+                await model.refresh(repository: environment.repository)
+            }
         case .city:
-            await model.loadCity(client: environment.webClient, cityName: cityName)
+            if environment.kernel.kind == .web {
+                await model.loadCity(client: environment.webClient, cityName: cityName)
+            } else {
+                await model.refresh(repository: environment.repository)
+            }
         }
     }
 

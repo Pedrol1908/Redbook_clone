@@ -63,7 +63,9 @@ struct NoteDetailView: View {
             InteractionLog.shared.record(note, kind: .history)
             if let detail = model.detail {
                 model.syncLocalLog(note: note, detail: detail)
-                await model.loadRelated(note: note, detail: detail, client: environment.webClient)
+                if environment.kernel.kind == .web {
+                    await model.loadRelated(note: note, detail: detail, client: environment.webClient)
+                }
             }
         }
     }

@@ -56,6 +56,10 @@ struct SearchView: View {
                     model.suggestions = []
                     return
                 }
+                guard environment.kernel.kind == .web else {
+                    model.suggestions = []
+                    return
+                }
                 suggestionTask = Task {
                     try? await Task.sleep(nanoseconds: 600_000_000)
                     guard !Task.isCancelled else { return }
@@ -79,7 +83,7 @@ struct SearchView: View {
                     UserProfileView(userId: userId)
                 }
             }
-            .task { await model.loadHotWords(client: environment.webClient) }
+            .task { await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil) }
         }
     }
 
@@ -87,7 +91,7 @@ struct SearchView: View {
         await model.submit(
             repository: environment.repository,
             telemetry: environment.telemetry,
-            client: environment.webClient
+            client: environment.kernel.kind == .web ? environment.webClient : nil
         )
     }
 

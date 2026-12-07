@@ -113,8 +113,9 @@ final class FeedViewModel {
         isLoading = false
     }
 
-    func loadChannels(client: WebViewClient) async {
-        let list = await client.channels()
+    func loadChannels(client: WebViewClient? = nil) async {
+        var list: [String] = []
+        if let client { list = await client.channels() }
         if !list.isEmpty {
             channels = list
         } else if channels.isEmpty {
@@ -122,15 +123,18 @@ final class FeedViewModel {
         }
     }
 
-    func selectChannel(_ name: String, client: WebViewClient) async {
+    func selectChannel(_ name: String, repository: NoteRepository, client: WebViewClient? = nil) async {
         guard name != selectedChannel else { return }
         selectedChannel = name
         keyword = name
         isLoading = true
         errorText = nil
         do {
-            let page = try await client.channelFeed(name: name)
-            notes = page.notes
+            if let client, let page = try? await client.channelFeed(name: name), !page.notes.isEmpty {
+                notes = page.notes
+            } else {
+                notes = try await repository.search(keyword: name, page: 1)
+            }
             hasLoadedOnce = true
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
