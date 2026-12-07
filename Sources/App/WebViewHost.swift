@@ -1,0 +1,35 @@
+import SwiftUI
+import WebKit
+
+/// 承载 WKWebView 的容器（隐藏的官方页面宿主）。
+/// 所有对 WebKit 的调用都收敛到主线程：WKWebView / WKWebsiteDataStore 只能在主线程用。
+struct WebViewHost: UIViewRepresentable {
+    let bridge: XHSWebBridge
+
+    final class Coordinator {
+        let bridge: XHSWebBridge
+        init(bridge: XHSWebBridge) { self.bridge = bridge }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = XHSWebBridge.desktopUserAgent
+        MainActor.assumeIsolated {
+            bridge.attach(webView)
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    /// 页面关掉时把这座 WebView 从桥里摘掉，否则桥会继续往已经消失的 WebView 上发请求
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        MainActor.assumeIsolated {
+            coordinator.bridge.detach(uiView)
+        }
+    }
+}

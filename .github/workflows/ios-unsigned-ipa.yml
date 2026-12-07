@@ -54,7 +54,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath build-test \
             CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tail -80
+            2>&1 | tee build-test.log | tail -40
+          echo "===== compiler diagnostics ====="
+          grep -nE "\.swift:[0-9]+:[0-9]+: (error|warning):" build-test.log | head -60 || true
 
       - name: Build (unsigned)
         run: |
