@@ -20,19 +20,19 @@ struct RootTabView: View {
         ZStack(alignment: .bottom) {
             TabView(selection: $env.selectedTab) {
                 Tab("首页", systemImage: "house", value: AppTab.feed) {
-                    FeedView()
+                    FeedView().toolbar(.hidden, for: .tabBar)
                 }
                 Tab("搜索", systemImage: "magnifyingglass", value: AppTab.search) {
-                    SearchView()
+                    SearchView().toolbar(.hidden, for: .tabBar)
                 }
                 Tab("发布", systemImage: "plus.circle", value: AppTab.compose) {
-                    ComposeView()
+                    ComposeView().toolbar(.hidden, for: .tabBar)
                 }
                 Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
-                    InboxView()
+                    InboxView().toolbar(.hidden, for: .tabBar)
                 }
                 Tab("我", systemImage: "person", value: AppTab.profile) {
-                    ProfileView()
+                    ProfileView().toolbar(.hidden, for: .tabBar)
                 }
             }
             .toolbar(.hidden, for: .tabBar)

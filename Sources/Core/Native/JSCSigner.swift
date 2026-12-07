@@ -3,22 +3,23 @@ import JavaScriptCore
 
 /// 用 JavaScriptCore 跑官方 fe-login 包（635 个模块），产出 X-s / X-S-Common。
 /// 全程不碰 WebKit：签名由官方 JS 自己算，网络由 URLSession 自己发。
+/// 所有等待都有上限，JS 卡死也不会让界面停在「运行中」。
 final class JSCSigner {
     static let shared = JSCSigner()
 
-    struct BootReport {
-        var modules: Int = 0
-        var installed: Bool = false
-        var error: String?
-    }
+    static let homeFeedBody = """
+    {"cursor_score":"","num":18,"refresh_type":1,"note_index":0,"unread_begin_note_id":"","unread_end_note_id":"","unread_note_count":0,"category":"homefeed_recommend","search_key":"","need_num":18,"image_formats":["jpg","webp","avif"]}
+    """
 
     private let queue = DispatchQueue(label: "com.example.xhsclone.signer")
     private let lock = NSLock()
     private var ctx: JSContext?
-    private var boot = BootReport()
-    private var didBoot = false
     private var pending: [String: (String) -> Void] = [:]
     private var seq = 0
+    private var prepared = false
+    private var initJSON = ""
+
+    // MARK: - 基础设施
 
     private func nextId() -> String {
         lock.lock(); defer { lock.unlock() }
@@ -26,141 +27,120 @@ final class JSCSigner {
         return "s\(seq)"
     }
 
-    // MARK: - 启动
-
-    @discardableResult
-    func bootstrap() -> BootReport {
-        queue.sync {
-            if didBoot { return }
-            didBoot = true
-
-            guard let runtimeURL = Bundle.main.url(forResource: "runtime", withExtension: "js", subdirectory: "Signer")
-                    ?? Bundle.main.url(forResource: "runtime", withExtension: "js"),
-                  let runtime = try? String(contentsOf: runtimeURL, encoding: .utf8) else {
-                boot.error = "找不到 runtime.js"
-                return
-            }
-            guard let modulesURL = Bundle.main.url(forResource: "fe_modules", withExtension: "json", subdirectory: "Signer")
-                    ?? Bundle.main.url(forResource: "fe_modules", withExtension: "json"),
-                  let modulesJSON = try? String(contentsOf: modulesURL, encoding: .utf8) else {
-                boot.error = "找不到 fe_modules.json"
-                return
-            }
-
-            guard let context = JSContext() else {
-                boot.error = "JSContext 创建失败"
-                return
-            }
-            context.exceptionHandler = { _, exception in
-                CrashReporter.mark("jsc exception: \(exception?.toString() ?? "-")")
-            }
-
-            let done: @convention(block) (String, String) -> Void = { [weak self] id, json in
-                guard let self else { return }
-                self.lock.lock()
-                let handler = self.pending.removeValue(forKey: id)
-                self.lock.unlock()
-                handler?(json)
-            }
-            context.setObject(unsafeBitCast(done, to: AnyObject.self), forKeyedSubscript: "__nativeSignerDone" as NSString)
-
-            // JSC 没有定时器：SDK 里任何 Promise.race(超时) 都靠这里推进
-            let setTimer: @convention(block) (String, Double) -> Void = { [weak self] id, ms in
-                guard let self else { return }
-                let delay = max(0, ms) / 1000.0
-                self.queue.asyncAfter(deadline: .now() + delay) {
-                    _ = self.ctx?.objectForKeyedSubscript("__nativeTimerFire")?.call(withArguments: [id])
-                }
-            }
-            context.setObject(unsafeBitCast(setTimer, to: AnyObject.self), forKeyedSubscript: "__nativeSetTimer" as NSString)
-
-            _ = context.evaluateScript(runtime)
-            let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modulesJSON])
-            if let json = result?.toString(), let data = json.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                boot.modules = obj["modules"] as? Int ?? 0
-                boot.installed = obj["installed"] as? Bool ?? false
-                boot.error = obj["error"] as? String
-            } else {
-                boot.error = "初始化返回值异常：\(result?.toString() ?? "nil")"
-            }
-            ctx = context
-        }
-        return boot
+    private func complete(_ id: String, _ json: String) {
+        lock.lock()
+        let handler = pending.removeValue(forKey: id)
+        lock.unlock()
+        handler?(json)
     }
 
-    // MARK: - 签名
+    private func loadString(_ name: String, _ ext: String) -> String? {
+        let url = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Signer")
+            ?? Bundle.main.url(forResource: name, withExtension: ext)
+        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return text
+    }
 
-    func sign(path: String, body: String, timeout: TimeInterval = 10) -> Result<[String: String], Error> {
-        let report = bootstrap()
-        guard report.installed else {
-            return .failure(NSError(domain: "JSCSigner", code: 1,
-                                    userInfo: [NSLocalizedDescriptionKey: report.error ?? "SDK 未安装"]))
+    /// 只在签名队列上调用
+    private func prepareOnQueue() -> String {
+        if prepared { return initJSON }
+        guard let context = JSContext() else { return "JSContext 创建失败" }
+
+        let done: @convention(block) (String, String) -> Void = { [weak self] id, json in
+            self?.complete(id, json)
         }
+        context.setObject(unsafeBitCast(done, to: AnyObject.self), forKeyedSubscript: "__nativeSignerDone" as NSString)
 
+        // JSC 没有定时器：SDK 里任何 Promise.race(超时) 都靠这里推进
+        let setTimer: @convention(block) (String, Double) -> Void = { [weak self] id, ms in
+            guard let self else { return }
+            let delay = max(0, ms) / 1000.0
+            self.queue.asyncAfter(deadline: .now() + delay) {
+                _ = self.ctx?.objectForKeyedSubscript("__nativeTimerFire")?.call(withArguments: [id])
+            }
+        }
+        context.setObject(unsafeBitCast(setTimer, to: AnyObject.self), forKeyedSubscript: "__nativeSetTimer" as NSString)
+
+        guard let runtime = loadString("runtime", "js") else { return "找不到 runtime.js" }
+        _ = context.evaluateScript(runtime)
+        guard let modules = loadString("fe_modules", "json") else { return "找不到 fe_modules.json" }
+
+        let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modules])
+        ctx = context
+        prepared = true
+        initJSON = result?.toString() ?? "nil"
+        return initJSON
+    }
+
+    // MARK: - 自检
+
+    func selfTest() -> String {
+        var lines: [String] = []
         let id = nextId()
         let sem = DispatchSemaphore(value: 0)
-        var payload: String?
+        var payload = ""
 
         lock.lock()
         pending[id] = { json in payload = json; sem.signal() }
         lock.unlock()
 
-        queue.sync {
-            _ = ctx?.objectForKeyedSubscript("__xhsSign")?.call(withArguments: [path, body, id])
+        queue.async { [weak self] in
+            guard let self else { return }
+            let initResult = self.prepareOnQueue()
+            guard self.prepared, let context = self.ctx else {
+                self.complete(id, "{\"error\":\"初始化失败：\(initResult)\"}")
+                return
+            }
+            _ = context.objectForKeyedSubscript("__xhsSign")?
+                .call(withArguments: ["/api/sns/web/v1/homefeed", Self.homeFeedBody, id])
         }
 
-        if sem.wait(timeout: .now() + timeout) == .timedOut {
+        if sem.wait(timeout: .now() + 30) == .timedOut {
             lock.lock(); pending[id] = nil; lock.unlock()
-            return .failure(NSError(domain: "JSCSigner", code: 2,
-                                    userInfo: [NSLocalizedDescriptionKey: "签名超时（拦截器没有返回）"]))
+            return "初始化超时：30 秒内 JS 没有返回。\n这条发我，我改成异步回调式驱动。"
         }
 
-        guard let json = payload, let data = json.data(using: .utf8),
+        // 初始化摘要
+        if let data = initJSON.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let modules = obj["modules"] as? Int ?? 0
+            let installed = obj["installed"] as? Bool ?? false
+            lines.append("模块 \(modules) · 安装 \(installed ? "成功" : "失败")")
+            if let err = obj["error"] as? String, !err.isEmpty { lines.append("初始化错误：\(err)") }
+        } else {
+            lines.append("初始化返回：\(initJSON.prefix(120))")
+        }
+
+        guard let data = payload.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return .failure(NSError(domain: "JSCSigner", code: 3,
-                                    userInfo: [NSLocalizedDescriptionKey: "签名返回无法解析"]))
+            lines.append("签名返回无法解析：\(payload.prefix(160))")
+            return lines.joined(separator: "\n")
         }
         if let err = obj["error"] as? String {
-            return .failure(NSError(domain: "JSCSigner", code: 4, userInfo: [NSLocalizedDescriptionKey: err]))
+            lines.append("签名失败：\(err)")
+            return lines.joined(separator: "\n")
         }
+
         let headers = obj["headers"] as? [String: String] ?? [:]
-        return .success(headers)
-    }
+        if let note = obj["note"] as? String { lines.append("备注：\(note)") }
+        lines.append("签名头 \(headers.count) 个：\(headers.keys.sorted().joined(separator: ", "))")
 
-    // MARK: - 自检（签名 + 真实请求）
-
-    static let homeFeedBody = """
-    {"cursor_score":"","num":18,"refresh_type":1,"note_index":0,"unread_begin_note_id":"","unread_end_note_id":"","unread_note_count":0,"category":"homefeed_recommend","search_key":"","need_num":18,"image_formats":["jpg","webp","avif"]}
-    """
-
-    func selfTest() -> String {
-        var lines: [String] = []
-        let report = bootstrap()
-        lines.append("模块 \(report.modules) · 安装 \(report.installed ? "成功" : "失败")")
-        if let err = report.error { lines.append("初始化错误：\(err)") }
-
-        switch sign(path: "/api/sns/web/v1/homefeed", body: Self.homeFeedBody) {
-        case .failure(let error):
-            lines.append("签名失败：\(error.localizedDescription)")
-            return lines.joined(separator: "\n")
-        case .success(let headers):
-            let keys = headers.keys.sorted()
-            lines.append("签名头 \(keys.count) 个：\(keys.joined(separator: ", "))")
-            if let xs = headers["X-s"] ?? headers["x-s"] {
-                lines.append("X-s：\(String(xs.prefix(28)))…（\(xs.count) 字节）")
-            } else {
-                lines.append("X-s：缺失")
-            }
-            if let common = headers["X-S-Common"] ?? headers["x-s-common"] {
-                lines.append("X-S-Common：\(String(common.prefix(24)))…（\(common.count) 字节）")
-            } else {
-                lines.append("X-S-Common：缺失")
-            }
-            lines.append(httpProbe(headers: headers))
-            return lines.joined(separator: "\n")
+        if let xs = headers["X-s"] ?? headers["x-s"] {
+            lines.append("X-s：\(String(xs.prefix(28)))…（\(xs.count) 字节）")
+        } else {
+            lines.append("X-s：缺失")
         }
+        if let common = headers["X-S-Common"] ?? headers["x-s-common"] {
+            lines.append("X-S-Common：\(String(common.prefix(24)))…（\(common.count) 字节）")
+        } else {
+            lines.append("X-S-Common：缺失")
+        }
+
+        lines.append(httpProbe(headers: headers))
+        return lines.joined(separator: "\n")
     }
+
+    // MARK: - 真实请求探针
 
     private func httpProbe(headers: [String: String]) -> String {
         guard let url = URL(string: "https://edith.xiaohongshu.com/api/sns/web/v1/homefeed") else {
@@ -169,6 +149,7 @@ final class JSCSigner {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = Self.homeFeedBody.data(using: .utf8)
+        request.timeoutInterval = 12
         request.setValue("application/json;charset=UTF-8", forHTTPHeaderField: "content-type")
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "accept")
         request.setValue("https://www.xiaohongshu.com", forHTTPHeaderField: "origin")
@@ -188,7 +169,7 @@ final class JSCSigner {
             }
             sem.signal()
         }.resume()
-        _ = sem.wait(timeout: .now() + 15)
+        if sem.wait(timeout: .now() + 15) == .timedOut { return "HTTP：请求超时" }
         return "HTTP \(status)\n响应：\(snippet)"
     }
 }
