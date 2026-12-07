@@ -64,8 +64,8 @@ final class JSCSigner {
             }
             context.setObject(unsafeBitCast(done, to: AnyObject.self), forKeyedSubscript: "__nativeSignerDone" as NSString)
 
-            context.evaluateScript(runtime)
-            let result = context.evaluateScript("__xhsSignerInit", withArguments: [modulesJSON])
+            _ = context.evaluateScript(runtime)
+            let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modulesJSON])
             if let json = result?.toString(), let data = json.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 boot.modules = obj["modules"] as? Int ?? 0
@@ -97,7 +97,7 @@ final class JSCSigner {
         lock.unlock()
 
         queue.sync {
-            ctx?.evaluateScript("__xhsSign", withArguments: [path, body, id])
+            _ = ctx?.objectForKeyedSubscript("__xhsSign")?.call(withArguments: [path, body, id])
         }
 
         if sem.wait(timeout: .now() + timeout) == .timedOut {
