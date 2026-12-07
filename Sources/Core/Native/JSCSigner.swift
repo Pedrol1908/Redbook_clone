@@ -18,6 +18,7 @@ final class JSCSigner {
     private var seq = 0
     private var prepared = false
     private var initJSON = ""
+    private var lastStage = "未开始"
 
     // MARK: - 基础设施
 
@@ -61,6 +62,13 @@ final class JSCSigner {
         }
         context.setObject(unsafeBitCast(setTimer, to: AnyObject.self), forKeyedSubscript: "__nativeSetTimer" as NSString)
 
+        // 阶段打点：超时的时候能说清卡在哪一步
+        let stageBlock: @convention(block) (String) -> Void = { [weak self] name in
+            guard let self else { return }
+            self.lock.lock(); self.lastStage = name; self.lock.unlock()
+        }
+        context.setObject(unsafeBitCast(stageBlock, to: AnyObject.self), forKeyedSubscript: "__nativeStage" as NSString)
+
         guard let runtime = loadString("runtime", "js") else { return "找不到 runtime.js" }
         _ = context.evaluateScript(runtime)
         guard let modules = loadString("fe_modules", "json") else { return "找不到 fe_modules.json" }
@@ -96,8 +104,8 @@ final class JSCSigner {
         }
 
         if sem.wait(timeout: .now() + 30) == .timedOut {
-            lock.lock(); pending[id] = nil; lock.unlock()
-            return "初始化超时：30 秒内 JS 没有返回。\n这条发我，我改成异步回调式驱动。"
+            lock.lock(); pending[id] = nil; let stage = lastStage; lock.unlock()
+            return "超时（30 秒）。卡在阶段：\(stage)\n这条发我。"
         }
 
         // 初始化摘要
@@ -123,6 +131,7 @@ final class JSCSigner {
 
         let headers = obj["headers"] as? [String: String] ?? [:]
         if let note = obj["note"] as? String { lines.append("备注：\(note)") }
+        if let stage = obj["stage"] as? String { lines.append("阶段：\(stage)") }
         lines.append("签名头 \(headers.count) 个：\(headers.keys.sorted().joined(separator: ", "))")
 
         if let xs = headers["X-s"] ?? headers["x-s"] {

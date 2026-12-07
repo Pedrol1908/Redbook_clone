@@ -277,6 +277,10 @@ struct FeedView: View {
 
                 Divider().padding(.vertical, Theme.Spacing.s)
 
+                sidebarRow("搜索", icon: "magnifyingglass") {
+                    showSidebar = false
+                    environment.selectedTab = .search
+                }
                 sidebarRow("设置", icon: "gearshape") { showSettings = true }
 
                 Spacer()

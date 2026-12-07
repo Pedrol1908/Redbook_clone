@@ -183,17 +183,28 @@
 
   var installed = false;
   var installError = null;
+  var stageName = 'boot';
+
+  function stage(name) {
+    stageName = name;
+    try { if (typeof __nativeStage === 'function') __nativeStage(name); } catch (e) {}
+  }
+  g.__xhsStageName = function () { return stageName; };
 
   function ensureInstalled() {
     if (installed) return;
     try {
+      stage('require-87662');
       var anti = req('87662');
+      stage('install-call');
       var http = makeHttp();
       anti.Ay.install({}, { http: http, isBrowser: true }, {});
       g.__xhsHttp = http;
       installed = true;
+      stage('installed');
     } catch (e) {
       installError = String((e && e.message) || e);
+      stage('install-failed');
     }
   }
 
@@ -228,8 +239,10 @@
   }
 
   g.__xhsSignerInit = function (modulesJson) {
+    stage('parse-modules');
     mods = JSON.parse(modulesJson);
-    try { req('66695').C(); } catch (e) {}
+    stage('modules-parsed:' + Object.keys(mods).length);
+    try { stage('sdk-eval'); req('66695').C(); stage('sdk-eval-done'); } catch (e) { stage('sdk-eval-error'); }
     ensureInstalled();
     return JSON.stringify({ modules: Object.keys(mods).length, installed: installed, error: installError });
   };
@@ -255,10 +268,11 @@
       return out;
     }
     // 兜底：拦截器里若有永不 resolve 的等待，也要把头回传出去
-    g.setTimeout(function () { finish({ headers: collect(cfg), note: 'timeout-fallback' }); }, 6000);
+    g.setTimeout(function () { finish({ headers: collect(cfg), note: 'timeout-fallback', stage: stageName }); }, 6000);
+    stage('chain-request');
     runHandlers(http.interceptors.request, cfg)
-      .then(function (c) { return runHandlers(http.interceptors.dispatch, c); })
-      .then(function (c) { finish({ headers: collect(c) }); })
-      .catch(function (e) { finish({ error: String((e && e.message) || e) }); });
+      .then(function (c) { stage('chain-dispatch'); return runHandlers(http.interceptors.dispatch, c); })
+      .then(function (c) { stage('chain-done'); finish({ headers: collect(c) }); })
+      .catch(function (e) { stage('chain-error'); finish({ error: String((e && e.message) || e) }); });
   };
 }).call(this);

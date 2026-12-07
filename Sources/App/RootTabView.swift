@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// 主壳：首页 / 发布 / 消息 / 我 四格胶囊 + 独立圆形搜索。
-/// 悬浮 Dock 走 Liquid Glass，内容区保持不透明。
+/// 主壳：底部一排五格玻璃胶囊（首页 / 购物 / 发布 / 消息 / 我）。
+/// 不用系统 TabView —— iOS 26 会把系统 TabBar 再画一遍，和自绘 Dock 叠在一起。
 struct RootTabView: View {
     enum AppTab: Hashable {
-        case feed, search, compose, inbox, profile
+        case feed, shop, compose, inbox, profile, search
     }
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var mountWebView = false
+    @State private var visited: Set<AppTab> = [.feed]
 
     private var isUITest: Bool { ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest") }
 
@@ -18,24 +19,26 @@ struct RootTabView: View {
         @Bindable var env = environment
 
         ZStack(alignment: .bottom) {
-            TabView(selection: $env.selectedTab) {
-                Tab("首页", systemImage: "house", value: AppTab.feed) {
-                    FeedView().toolbar(.hidden, for: .tabBar)
+            ZStack {
+                if visited.contains(.feed) {
+                    FeedView().opacity(env.selectedTab == .feed ? 1 : 0).allowsHitTesting(env.selectedTab == .feed)
                 }
-                Tab("搜索", systemImage: "magnifyingglass", value: AppTab.search) {
-                    SearchView().toolbar(.hidden, for: .tabBar)
+                if visited.contains(.shop) {
+                    ShopView().opacity(env.selectedTab == .shop ? 1 : 0).allowsHitTesting(env.selectedTab == .shop)
                 }
-                Tab("发布", systemImage: "plus.circle", value: AppTab.compose) {
-                    ComposeView().toolbar(.hidden, for: .tabBar)
+                if visited.contains(.compose) {
+                    ComposeView().opacity(env.selectedTab == .compose ? 1 : 0).allowsHitTesting(env.selectedTab == .compose)
                 }
-                Tab("消息", systemImage: "bubble.left", value: AppTab.inbox) {
-                    InboxView().toolbar(.hidden, for: .tabBar)
+                if visited.contains(.inbox) {
+                    InboxView().opacity(env.selectedTab == .inbox ? 1 : 0).allowsHitTesting(env.selectedTab == .inbox)
                 }
-                Tab("我", systemImage: "person", value: AppTab.profile) {
-                    ProfileView().toolbar(.hidden, for: .tabBar)
+                if visited.contains(.profile) {
+                    ProfileView().opacity(env.selectedTab == .profile ? 1 : 0).allowsHitTesting(env.selectedTab == .profile)
+                }
+                if visited.contains(.search) {
+                    SearchView().opacity(env.selectedTab == .search ? 1 : 0).allowsHitTesting(env.selectedTab == .search)
                 }
             }
-            .toolbar(.hidden, for: .tabBar)
 
             if mountWebView && !isUITest && !environment.safeMode {
                 // 必须给正常视口：1×1 会让官方页面的懒加载与无限滚动失效
@@ -50,11 +53,14 @@ struct RootTabView: View {
             dock
         }
         .overlay(alignment: .top) {
-            if environment.safeMode {
-                safeModeBanner
-            }
+            if environment.safeMode { safeModeBanner }
         }
         .onAppear { CrashReporter.mark("root appear") }
+        .onChange(of: environment.selectedTab) { _, tab in
+            visited.insert(tab)
+            guard tab == .inbox else { return }
+            Task { await environment.refreshUnread() }
+        }
         .task {
             guard !isUITest else { return }
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -72,13 +78,9 @@ struct RootTabView: View {
             guard phase != .active, mountWebView else { return }
             Task { await environment.webBridge.snapshotCookies() }
         }
-        .onChange(of: environment.selectedTab) { _, tab in
-            guard tab == .inbox else { return }
-            Task { await environment.refreshUnread() }
-        }
     }
 
-    // MARK: - 悬浮 Dock：胶囊（首页 / 发布 / 消息 / 我）+ 右侧独立圆形搜索
+    // MARK: - 底部五格胶囊
 
     private struct DockItem {
         let tab: AppTab
@@ -89,6 +91,7 @@ struct RootTabView: View {
     private var dockItems: [DockItem] {
         [
             DockItem(tab: .feed, icon: "house", label: "首页"),
+            DockItem(tab: .shop, icon: "bag", label: "购物"),
             DockItem(tab: .compose, icon: "plus.circle", label: "发布"),
             DockItem(tab: .inbox, icon: "bubble.left", label: "消息"),
             DockItem(tab: .profile, icon: "person", label: "我")
@@ -98,42 +101,25 @@ struct RootTabView: View {
     private var dock: some View {
         @Bindable var env = environment
 
-        return HStack(spacing: 12) {
-            HStack(spacing: 0) {
-                ForEach(dockItems, id: \.label) { item in
-                    Button {
-                        env.selectedTab = item.tab
-                        Haptics.selection()
-                    } label: {
-                        Image(systemName: env.selectedTab == item.tab ? item.icon + ".fill" : item.icon)
-                            .font(.system(size: 19, weight: .regular))
-                            .foregroundStyle(env.selectedTab == item.tab ? Theme.Color.primaryText : Theme.Color.secondaryText)
-                            .frame(width: 56, height: 52)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.label)
+        return HStack(spacing: 0) {
+            ForEach(dockItems, id: \.label) { item in
+                Button {
+                    env.selectedTab = item.tab
+                    Haptics.selection()
+                } label: {
+                    Image(systemName: env.selectedTab == item.tab ? item.icon + ".fill" : item.icon)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(env.selectedTab == item.tab ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.label)
             }
-            .padding(.horizontal, 4)
-            .glassEffect(.regular, in: Capsule())
-
-            Spacer(minLength: 0)
-
-            Button {
-                env.selectedTab = .search
-                Haptics.selection()
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(env.selectedTab == .search ? Theme.Color.primaryText : Theme.Color.secondaryText)
-                    .frame(width: 52, height: 52)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular, in: Circle())
-            .accessibilityLabel("搜索")
         }
+        .padding(.horizontal, 6)
+        .glassEffect(.regular, in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
@@ -146,12 +132,10 @@ struct RootTabView: View {
                 .font(Theme.Typography.meta)
                 .foregroundStyle(Theme.Color.primaryText)
             Spacer(minLength: 0)
-            Button("重试") {
-                Task { await environment.retryWebEngine() }
-            }
-            .font(Theme.Typography.meta)
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            Button("重试") { Task { await environment.retryWebEngine() } }
+                .font(Theme.Typography.meta)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
         }
         .padding(.horizontal, Theme.Spacing.m)
         .padding(.vertical, Theme.Spacing.s)
