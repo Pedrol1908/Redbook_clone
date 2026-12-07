@@ -7,18 +7,21 @@ struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var model = LoginViewModel()
+    @State private var nativeLogin = XHSNativeLogin(signer: SignatureFactory.native())
     @State private var pollTask: Task<Void, Never>?
 
     private var bridge: XHSWebBridge { environment.webBridge }
 
     var body: some View {
         ZStack {
-            // 隐藏 WebView：驱动官方登录弹窗、读二维码、轮询登录态
-            WebViewHost(bridge: bridge)
-                .frame(width: 390, height: 844)
-                .opacity(0.01)
-                .allowsHitTesting(model.step == .web)
-                .clipped()
+            // 手机号登录走原生 HTTP；只有扫码/官方页兜底才挂临时 WebView。
+            if model.step == .web || model.step == .qr {
+                WebViewHost(bridge: bridge)
+                    .frame(width: 390, height: 844)
+                    .opacity(0.01)
+                    .allowsHitTesting(model.step == .web)
+                    .clipped()
+            }
 
             switch model.step {
             case .phone:
@@ -278,58 +281,36 @@ struct LoginView: View {
     private func sendCode() async {
         model.isSending = true
         model.errorText = nil
-        model.statusText = "正在打开官方登录…"
-
-        guard await bridge.openLoginModal() else {
+        model.statusText = "正在发送验证码…"
+        do {
+            let message = try await nativeLogin.sendCode(phone: model.phone, zone: model.zone)
             model.isSending = false
-            model.statusText = ""
-            model.errorText = "官方登录弹窗没打开，已切到官方页面"
-            model.step = .web
-            return
-        }
-        let fill = await bridge.fillPhone(model.phone, areaCode: model.zone)
-        guard fill.ok else {
-            model.isSending = false
-            model.statusText = ""
-            model.errorText = fill.message
-            model.step = .web
-            return
-        }
-        let result = await bridge.requestSMSCode()
-        model.isSending = false
-        if result.ok {
-            model.statusText = "验证码已发送"
+            model.statusText = message.isEmpty ? "验证码已发送" : message
             model.startCountdown()
             Haptics.success()
-        } else {
+        } catch {
+            model.isSending = false
             model.statusText = ""
-            model.errorText = result.message
-            if result.needsManual {
-                Haptics.warning()
-                model.step = .web
-            }
+            model.errorText = error.localizedDescription
+            Haptics.warning()
         }
     }
 
     private func submit() async {
         model.isLoggingIn = true
         model.errorText = nil
-        let result = await bridge.submitSMSCode(model.code)
-        // 不能写成 result.ok || await ...：|| 右边是 autoclosure，不接受 await
-        var success = result.ok
-        if !success {
-            success = await bridge.checkLoggedIn()
-        }
-        if success {
-            await finish()
+        model.statusText = "正在登录…"
+        do {
+            let result = try await nativeLogin.login(phone: model.phone, code: model.code, zone: model.zone)
+            await environment.completeNativeLogin(result)
             model.isLoggingIn = false
-            return
-        }
-        model.isLoggingIn = false
-        model.errorText = result.message
-        if result.needsManual {
+            Haptics.success()
+            dismiss()
+        } catch {
+            model.isLoggingIn = false
+            model.statusText = ""
+            model.errorText = error.localizedDescription
             Haptics.warning()
-            model.step = .web
         }
     }
 

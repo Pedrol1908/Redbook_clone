@@ -109,4 +109,48 @@ extension XHSAccount {
         isLoggedIn = flag || !nickname.isEmpty || !userId.isEmpty
         updatedAt = Date()
     }
+
+    /// 解析官方 /api/sns/web/v2/user/me 的 JSONValue 响应。
+    init?(nativeJSON json: JSONValue) {
+        let data = json.first("data") ?? json
+        let info = data.first("user_info", "userInfo", "user", "info") ?? data
+
+        func string(_ keys: String...) -> String {
+            for key in keys {
+                if let value = info.first(key)?.stringValue, !value.isEmpty { return value }
+            }
+            return ""
+        }
+
+        func number(_ keys: String...) -> Int {
+            for key in keys {
+                if let value = info.first(key)?.intValue { return value }
+            }
+            return 0
+        }
+
+        func avatarString() -> String {
+            for key in ["avatar", "image", "avatar_url", "avatarUrl"] {
+                if let value = info.first(key)?.stringValue, !value.isEmpty { return value }
+                if let dict = info.first(key), let url = dict.first("urlDefault", "url", "urlPre")?.stringValue {
+                    return url
+                }
+            }
+            return ""
+        }
+
+        userId = string("user_id", "userId", "id")
+        nickname = string("nickname", "nickName", "name")
+        avatar = avatarString()
+        desc = string("desc", "description", "bio")
+        redId = string("red_id", "redId", "xhs_id", "xhsId")
+        ipLocation = string("ip_location", "ipLocation", "ip")
+        location = string("location", "city")
+        follows = number("follows", "follow_count", "follows_count", "following")
+        fans = number("fans", "fans_count", "follower_count", "followers")
+        interaction = number("interaction", "interaction_count", "like_and_collect", "likes_and_collects")
+        isFollowed = false
+        isLoggedIn = !userId.isEmpty || !nickname.isEmpty
+        updatedAt = Date()
+    }
 }

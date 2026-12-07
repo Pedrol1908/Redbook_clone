@@ -32,6 +32,16 @@ enum DeviceFingerprint {
         return result
     }
 
+    /// 设备身份 cookie：未登录时也要把 a1 / webId / b1 带给服务端。
+    static var cookies: [HTTPCookie] {
+        func make(_ name: String, _ value: String) -> HTTPCookie? {
+            HTTPCookie(properties: [
+                .name: name, .value: value, .domain: ".xiaohongshu.com", .path: "/", .secure: "TRUE"
+            ])
+        }
+        return [make("a1", a1), make("webId", webId), make("b1", b1)].compactMap { $0 }
+    }
+
     /// 登录/网页会话拿到官方 cookie 后，把官方的 a1 / webId 接管为本机设备身份，避免网页会话与签名用的 a1 不一致。
     static func adopt(from cookies: [HTTPCookie]) {
         if let value = cookies.first(where: { $0.name == "a1" })?.value, !value.isEmpty {

@@ -1,0 +1,52 @@
+import Foundation
+
+/// 原生会话：当前账号 cookie 的统一入口。
+/// 全部落 AccountVault（钥匙串），不依赖 WKWebsiteDataStore / WKWebView。
+enum NativeSession {
+    static func currentAccountId() -> String? {
+        AccountVault.current()
+    }
+
+    static func cookies(for accountId: String? = nil) -> [HTTPCookie] {
+        var result: [HTTPCookie] = []
+        if let id = accountId ?? AccountVault.current() {
+            result = AccountVault.cookies(for: id)
+        }
+        // 未登录也要带设备身份 a1 / webId / b1。
+        let names = Set(result.map { $0.name })
+        for cookie in DeviceFingerprint.cookies where !names.contains(cookie.name) {
+            result.append(cookie)
+        }
+        return result
+    }
+
+    static func cookieHeader(_ cookies: [HTTPCookie]) -> String {
+        cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    /// 把登录成功后的账号资料 + cookie 写入钥匙串，并设为当前账号。
+    static func save(account: XHSAccount, cookies: [HTTPCookie]) {
+        guard !account.userId.isEmpty else { return }
+        var stored = AccountVault.list().first { $0.id == account.userId } ?? StoredAccount(
+            id: account.userId,
+            nickname: account.nickname,
+            avatar: account.avatar,
+            redId: account.redId,
+            cookies: [],
+            addedAt: Date(),
+            lastUsedAt: Date()
+        )
+        stored.nickname = account.nickname
+        stored.avatar = account.avatar
+        stored.redId = account.redId
+        if !cookies.isEmpty { stored.cookies = cookies.map(StoredCookie.init) }
+        stored.lastUsedAt = Date()
+        AccountVault.upsert(stored)
+        AccountVault.setCurrent(account.userId)
+    }
+
+    static func clearCurrent() {
+        if let id = AccountVault.current() { AccountVault.remove(id: id) }
+        AccountVault.setCurrent(nil)
+    }
+}

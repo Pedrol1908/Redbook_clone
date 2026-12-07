@@ -60,19 +60,17 @@ final class NativeBrowseKernel: NativeKernel {
     }
 
     func loadAccount() async -> XHSAccount? {
-        // 没有 cookie 的旧快照不算已登录，避免首页拿空会话去请求。
-        guard !cookies().isEmpty else { return nil }
+        // 只有设备身份 cookie 不算已登录，必须有 web_session 才恢复账号快照。
+        guard cookies().contains(where: { $0.name == "web_session" }) else { return nil }
         return accountStore.load()
     }
 
     func cookies() -> [HTTPCookie] {
-        guard let id = AccountVault.current() else { return [] }
-        return AccountVault.cookies(for: id)
+        NativeSession.cookies()
     }
 
     func logout() async {
-        if let id = AccountVault.current() { AccountVault.remove(id: id) }
-        AccountVault.setCurrent(nil)
+        NativeSession.clearCurrent()
         accountStore.clear()
     }
 }

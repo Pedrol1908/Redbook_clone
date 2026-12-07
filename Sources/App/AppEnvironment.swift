@@ -177,6 +177,23 @@ final class AppEnvironment {
         selectedTab = .feed
     }
 
+    /// 原生手机号登录完成后调用：账号 + cookie 直接落钥匙串，内核切到 native。
+    @MainActor
+    func completeNativeLogin(_ result: NativeLoginResult) async {
+        NativeSession.save(account: result.account, cookies: result.cookies)
+        DeviceFingerprint.adopt(from: result.cookies)
+        accountStore.save(result.account)
+        account = result.account
+        savedAccounts = AccountVault.list()
+        currentAccountId = result.account.userId
+        settings.useNativeAPI = true
+        settings.useWebSource = false
+        settings.useFixtures = false
+        isAddingAccount = false
+        reloadDataSource()
+        selectedTab = .feed
+    }
+
     // MARK: - 多账号
 
     /// 把当前账号（资料 + cookie）写进钥匙串，并设为当前账号。
