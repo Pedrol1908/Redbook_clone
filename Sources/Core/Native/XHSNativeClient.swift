@@ -94,11 +94,16 @@ final class XHSNativeClient: XHSAPI {
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
-        let json = try await post(path: XHSEndpoints.noteFeed, payload: [
+        var payload: [String: Any] = [
             "source_note_id": id,
             "image_formats": ["jpg", "webp", "avif"],
-            "extra": ["need_body_topic": "1"]
-        ])
+            "extra": ["need_body_topic": 1]
+        ]
+        if let token = NoteTokenStore.shared.token(for: id), !token.isEmpty {
+            payload["xsec_token"] = token
+            payload["xsec_source"] = "pc_feed"
+        }
+        let json = try await post(path: XHSEndpoints.noteFeed, payload: payload)
         let data = json.first("data") ?? json
         let items = data.first("items")?.arrayValue ?? []
         let card = items.first?.first("note_card", "noteCard") ?? items.first ?? data
