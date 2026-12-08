@@ -5,7 +5,7 @@ XHSClone 是以 `com.example.xhsclone` 构建的独立 iOS 工程。首页和「
 - 数据源：JustOneAPI 小红书只读四接口（搜索 / 详情 / 评论 / 回复），经自建中转服务转发，客户端不持有 Token
 - 设计参考：Apple *Graphics, Drawing and Animation*、*Adopting Liquid Glass*
 - 工程结构参考：MeloX（仅借鉴分层与多端组织，未复制任何 GPLv3 代码）
-- 信息架构参考：`D:\2022\小红书逆向源码`（类模块划分、API 路径地图、卡片 DSL 契约、本地化文案）
+- 信息架构参考：
 
 ## 快速开始
 
