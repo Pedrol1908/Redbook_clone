@@ -8,6 +8,8 @@ struct SettingsView: View {
     @State private var toast: String?
     @State private var signerReport: String?
     @State private var isSigning = false
+    @State private var diagReport: String?
+    @State private var isDiagnosing = false
 
     private var account: XHSAccount? { environment.account }
     private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
@@ -151,6 +153,38 @@ struct SettingsView: View {
                 }
 
                 Text("官方 fe-login 包的 635 个模块跑在 App 内的 JavaScriptCore 里，签名由官方代码自己算，不加载任何网页。")
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(Theme.Color.secondaryText)
+            }
+
+            Section("原生接口自检") {
+                Button {
+                    isDiagnosing = true
+                    diagReport = "运行中…"
+                    let id = environment.currentAccountId ?? AccountVault.current()
+                    Task {
+                        let text = await NativeDiagnostics.report(accountId: id)
+                        await MainActor.run {
+                            diagReport = text
+                            isDiagnosing = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isDiagnosing { ProgressView().controlSize(.small) }
+                        Text("跑一次接口自检")
+                    }
+                }
+                .disabled(isDiagnosing)
+
+                if let diagReport {
+                    Text(diagReport)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .textSelection(.enabled)
+                }
+
+                Text("一次打印设备 a1、签名引擎里的 a1、会话 cookie，以及 config / homefeed / search / user-me 的真实返回。长按可复制。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }

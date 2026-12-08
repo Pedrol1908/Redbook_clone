@@ -291,14 +291,13 @@ struct LoginView: View {
         model.isSending = true
         model.errorText = nil
         model.statusText = "正在发送验证码…"
+        // 官方弹窗的预填放在 catch 兜底时做，别拖慢短信发送
         do {
             let message = try await nativeLogin.sendCode(phone: model.phone, zone: model.zone)
             model.isSending = false
             model.statusText = message.isEmpty ? "验证码已发送" : message
             model.startCountdown()
             Haptics.success()
-            // 后台把手机号同步进官方弹窗，提交时可以直接填码
-            _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
         } catch {
             model.isSending = false
             model.statusText = ""
@@ -312,6 +311,13 @@ struct LoginView: View {
         model.errorText = nil
         model.statusText = "正在登录…"
         do {
+            // 上一版可能已经在隐藏网页里登录成功了，先看一眼，别让用户白等一次 406
+            if await bridge.checkLoggedIn() {
+                model.isLoggingIn = false
+                model.statusText = ""
+                await finish()
+                return
+            }
             let result = try await nativeLogin.login(phone: model.phone, code: model.code, zone: model.zone)
             await environment.completeNativeLogin(result)
             model.isLoggingIn = false
@@ -319,6 +325,8 @@ struct LoginView: View {
             dismiss()
         } catch {
             // 原生 login/code 被风控拦（406）：用隐藏官方弹窗提交同一个验证码，用户无感
+            _ = await bridge.openLoginModal()
+            _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
             let web = await bridge.submitSMSCode(model.code)
             var ok = web.ok
             if !ok { ok = await bridge.checkLoggedIn() }

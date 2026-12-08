@@ -15,7 +15,7 @@ enum DeviceFingerprint {
 
     static var a1: String {
         migrateIfNeeded()
-        if let existing = UserDefaults.standard.string(forKey: a1Key), existing.count == 52 {
+        if let existing = UserDefaults.standard.string(forKey: a1Key), existing.count >= 20 {
             return existing
         }
         let value = makeA1()
@@ -111,6 +111,10 @@ enum DeviceFingerprint {
     static func adopt(from cookies: [HTTPCookie]) {
         if let value = cookies.first(where: { $0.name == "a1" })?.value, !value.isEmpty {
             UserDefaults.standard.set(value, forKey: a1Key)
+        }
+        // b1 必须跟着 a1 一起换：只换 a1/webId 会把设备拼成一台「混合设备」，风控直接拒
+        if let value = cookies.first(where: { $0.name == "b1" })?.value, !value.isEmpty {
+            UserDefaults.standard.set(value, forKey: b1Key)
         }
         if let value = cookies.first(where: { $0.name == "webId" || $0.name == "webid" })?.value, !value.isEmpty {
             UserDefaults.standard.set(value, forKey: webIdKey)

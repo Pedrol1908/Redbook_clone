@@ -207,7 +207,7 @@ final class XHSNativeClient: XHSAPI {
             let names = cookies.map { $0.name }.sorted().joined(separator: ",")
             let detail = text.isEmpty ? "空响应" : String(text.prefix(200))
             Self.lastError = "HTTP \(code) cookie=\(names) body=\(detail)"
-            throw APIError.business(code: code, message: "HTTP \(code)：\(detail)")
+            throw APIError.business(code: code, message: "HTTP \(code)：\(detail)\n[cookie: \(names)]")
         }
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
             Self.lastError = "返回不是 JSON：\(text.prefix(120))"

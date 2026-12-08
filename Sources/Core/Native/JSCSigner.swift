@@ -22,6 +22,12 @@ final class JSCSigner {
     /// 初始化时注入 JS 的 a1；与当前设备身份不一致时必须重建，否则签名与 cookie 的 a1 对不上（服务端 406）
     private var signedA1 = ""
 
+    /// 当前 JSContext 里注入的 a1（诊断用）：与 DeviceFingerprint.a1 不一致，签名和 cookie 就对不上
+    var signedIdentity: String {
+        lock.lock(); defer { lock.unlock() }
+        return signedA1
+    }
+
     // MARK: - 基础设施
 
     private func nextId() -> String {

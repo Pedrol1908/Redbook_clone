@@ -371,6 +371,14 @@ struct FeedView: View {
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                     .multilineTextAlignment(.center)
+                if !XHSNativeClient.lastError.isEmpty, XHSNativeClient.lastError != errorText {
+                    Text(XHSNativeClient.lastError)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.Color.tertiaryText)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 20)
+                }
                 Button("重试") { Task { await refresh() } }
                     .buttonStyle(.borderedProminent)
                 if environment.account?.isLoggedIn != true {

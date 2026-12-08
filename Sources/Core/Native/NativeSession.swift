@@ -13,6 +13,10 @@ enum NativeSession {
             result = AccountVault.cookies(for: id)
         }
         // 未登录也要带设备身份 a1 / webId / b1。
+        // 设备身份以 DeviceFingerprint 为准：签名用的 a1 必须与 Cookie 里的 a1 是同一个值，
+        // 否则服务端把「签名设备」和「会话设备」判成两台，homefeed 稳定 406。
+        let deviceNames = Set(DeviceFingerprint.cookies.map { $0.name })
+        result.removeAll { deviceNames.contains($0.name) }
         let names = Set(result.map { $0.name })
         for cookie in DeviceFingerprint.cookies where !names.contains(cookie.name) {
             result.append(cookie)
