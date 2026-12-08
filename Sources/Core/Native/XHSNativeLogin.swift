@@ -173,13 +173,7 @@ final class XHSNativeLogin {
         request.httpMethod = method
         request.httpBody = bodyData
         request.timeoutInterval = 20
-        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-        request.setValue("https://www.xiaohongshu.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://www.xiaohongshu.com/", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
-        if bodyData != nil {
-            request.setValue("application/json;charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        }
+        BrowserHeaders.apply(to: &request, hasBody: bodyData != nil)
         for (key, value) in signed {
             request.setValue(value, forHTTPHeaderField: key)
         }

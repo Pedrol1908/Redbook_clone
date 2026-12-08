@@ -180,10 +180,8 @@ final class XHSNativeClient: XHSAPI {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = bodyData
-        request.setValue("application/json;charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.xiaohongshu.com", forHTTPHeaderField: "Origin")
+        BrowserHeaders.apply(to: &request, hasBody: bodyData != nil)
         request.setValue("https://www.xiaohongshu.com/explore", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
 
         for (key, value) in signed {
             request.setValue(value, forHTTPHeaderField: key)
