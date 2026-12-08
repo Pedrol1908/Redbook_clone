@@ -45,6 +45,25 @@ enum NativeSession {
         AccountVault.setCurrent(account.userId)
     }
 
+    /// 只写 cookie，不要求账号资料已经读到。登录中途也能保住会话。
+    static func saveCookies(_ cookies: [HTTPCookie], accountId: String) {
+        guard !cookies.isEmpty, !accountId.isEmpty else { return }
+        var stored = AccountVault.list().first { $0.id == accountId } ?? StoredAccount(
+            id: accountId,
+            nickname: "",
+            avatar: "",
+            redId: "",
+            cookies: [],
+            addedAt: Date(),
+            lastUsedAt: Date()
+        )
+        stored.cookies = cookies.map(StoredCookie.init)
+        stored.lastUsedAt = Date()
+        AccountVault.upsert(stored)
+        AccountVault.setCurrent(accountId)
+        DeviceFingerprint.adopt(from: cookies)
+    }
+
     static func clearCurrent() {
         if let id = AccountVault.current() { AccountVault.remove(id: id) }
         AccountVault.setCurrent(nil)

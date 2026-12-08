@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 登录页：默认走官方页面登录（官方页自己处理验证码/风控，不会 406）；原生手机号与扫码作为备选。
+/// 登录页：默认原生手机号登录（JSC 签名 + URLSession）；官方页面只作为风控兜底。
 struct LoginView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss

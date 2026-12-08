@@ -48,13 +48,8 @@ final class NativeBrowseKernel: NativeKernel {
     }
 
     func makeBrowseAPI() -> any XHSAPI {
-        let signer: XHSSigner
-        if settings.signatureTemplateJSON != nil || settings.signatureSidecarURL != nil {
-            signer = SignatureFactory.make(settings: settings)
-        } else {
-            signer = SignatureFactory.native()
-        }
-        return XHSNativeClient(signer: signer, cookieProvider: { [weak self] in
+        // native 内核固定用 JSC 签名：旧的抓包模板/伴生进程只适用于越狱机，留着会稳定 406。
+        XHSNativeClient(signer: SignatureFactory.native(), cookieProvider: { [weak self] in
             self?.cookies() ?? []
         })
     }

@@ -170,9 +170,9 @@ final class AppEnvironment {
     func completeLogin() async {
         await webBridge.snapshotCookies()
         await refreshAccount(reloadPage: true)
-        // 官方页登录成功后保持在官方页面数据源：原生 JSC 签名对 homefeed 仍被 406 拒绝。
-        settings.useNativeAPI = false
-        settings.useWebSource = true
+        // 登录成功后切回原生内核。
+        settings.useNativeAPI = true
+        settings.useWebSource = false
         settings.useFixtures = false
         isAddingAccount = false
         reloadDataSource()
@@ -182,14 +182,20 @@ final class AppEnvironment {
     /// 原生手机号登录完成后调用：账号 + cookie 直接落钥匙串，内核切到 native。
     @MainActor
     func completeNativeLogin(_ result: NativeLoginResult) async {
-        NativeSession.save(account: result.account, cookies: result.cookies)
+        // 先保 cookie：即使 user/me 没读到资料，也不该每次重开都要重新登录
+        if let id = result.account.userId.isEmpty ? nil : result.account.userId {
+            NativeSession.save(account: result.account, cookies: result.cookies)
+            accountStore.save(result.account)
+            account = result.account
+            currentAccountId = id
+        } else {
+            NativeSession.saveCookies(result.cookies, accountId: currentAccountId ?? "pending-session")
+            if let existing = AccountVault.current() { currentAccountId = existing }
+        }
         DeviceFingerprint.adopt(from: result.cookies)
-        accountStore.save(result.account)
-        account = result.account
         savedAccounts = AccountVault.list()
-        currentAccountId = result.account.userId
-        settings.useNativeAPI = false
-        settings.useWebSource = true
+        settings.useNativeAPI = true
+        settings.useWebSource = false
         settings.useFixtures = false
         isAddingAccount = false
         reloadDataSource()
@@ -321,16 +327,16 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         storedUseFixtures = defaults.object(forKey: Keys.useFixtures) as? Bool ?? false
-        storedUseWebSource = defaults.object(forKey: Keys.useWebSource) as? Bool ?? true
-        storedUseNativeAPI = defaults.object(forKey: Keys.useNativeAPI) as? Bool ?? false
+        storedUseWebSource = defaults.object(forKey: Keys.useWebSource) as? Bool ?? false
+        storedUseNativeAPI = defaults.object(forKey: Keys.useNativeAPI) as? Bool ?? true
         storedPrefersReducedGlass = defaults.object(forKey: Keys.prefersReducedGlass) as? Bool ?? false
-        // 内核代际迁移 2：原生 JSC 签名对 homefeed 仍被 406 拒绝，默认回到官方页面数据源（UI 仍是原生）。
-        if defaults.integer(forKey: Keys.kernelGeneration) < 2 {
-            storedUseNativeAPI = false
-            storedUseWebSource = true
-            defaults.set(false, forKey: Keys.useNativeAPI)
-            defaults.set(true, forKey: Keys.useWebSource)
-            defaults.set(2, forKey: Keys.kernelGeneration)
+        // 内核代际迁移 3：默认原生内核（JSC 签名 + URLSession），不再回退网页数据源。
+        if defaults.integer(forKey: Keys.kernelGeneration) < 3 {
+            storedUseNativeAPI = true
+            storedUseWebSource = false
+            defaults.set(true, forKey: Keys.useNativeAPI)
+            defaults.set(false, forKey: Keys.useWebSource)
+            defaults.set(3, forKey: Keys.kernelGeneration)
         }
     }
 
