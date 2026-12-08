@@ -251,8 +251,9 @@ final class XHSWebBridge: NSObject {
         }
         let deadline = Date().addingTimeInterval(timeout)
         var sawState = false
-        while Date() < deadline {
+        while Date() < deadline, !Task.isCancelled {
             let raw = await run(Self.probeJS, timeout: 5)
+            guard !Task.isCancelled else { return false }
             if let data = raw.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let href = obj["href"] as? String {

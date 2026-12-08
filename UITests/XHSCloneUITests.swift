@@ -66,6 +66,33 @@ final class XHSCloneUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 15))
     }
 
+    func testOfficialVerificationAndScanStayInLoginWindow() {
+        let app = launch()
+        let profile = app.tabBars.buttons["我"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        profile.tap()
+
+        let signIn = app.buttons["登录小红书"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 15))
+        signIn.tap()
+
+        let phone = app.textFields["login-phone-field"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 15))
+        app.buttons["官方验证登录"].tap()
+
+        XCTAssertTrue(app.staticTexts["官方验证面板"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["手机号登录"].exists)
+        app.buttons["返回手机号表单"].tap()
+        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+
+        app.buttons["切换到扫码登录"].tap()
+        XCTAssertTrue(app.staticTexts["官方扫码面板"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["扫码登录"].exists)
+        XCTAssertTrue(app.buttons["完成"].exists)
+        app.buttons["返回手机号表单"].tap()
+        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+    }
+
     /// 真实启动路径：native 内核 + 钥匙串 + 启动恢复，全部都要跑一遍，不能崩。
     /// 之前的冒烟测试只跑 fixture，覆盖不到这条路。
     func testRealLaunchDoesNotCrash() throws {

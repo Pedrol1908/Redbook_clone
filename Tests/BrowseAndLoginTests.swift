@@ -108,6 +108,20 @@ final class BrowseAndLoginTests: XCTestCase {
         XCTAssertFalse(model.canLogin)
     }
 
+    @MainActor
+    func testPhoneVerificationKeepsTheOriginalForm() {
+        let model = LoginViewModel()
+        model.phone = "13800000000"
+
+        model.reportPhoneError(APIError.http(406), sendingCode: true)
+
+        XCTAssertEqual(model.officialPanel, .phone)
+        XCTAssertEqual(model.phone, "13800000000")
+        model.returnToPhoneForm()
+        XCTAssertNil(model.officialPanel)
+        XCTAssertEqual(model.phone, "13800000000")
+    }
+
     private static func selection(_ topic: String) -> FeedViewModel.Selection {
         FeedViewModel.Selection(channel: .recommend, topic: topic, city: "", sourceVersion: 0)
     }

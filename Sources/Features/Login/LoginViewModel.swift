@@ -4,11 +4,11 @@ import Observation
 @MainActor
 @Observable
 final class LoginViewModel {
-    enum Step: Equatable {
-        case phone, qr, web
+    enum OfficialPanel: Hashable {
+        case phone, scan
     }
 
-    var step: Step = .phone
+    private(set) var officialPanel: OfficialPanel?
     var phone = "" {
         didSet {
             if Self.phoneNumber(from: oldValue) != validPhone {
@@ -16,7 +16,6 @@ final class LoginViewModel {
                 code = ""
                 statusText = ""
                 errorText = nil
-                needsManualWeb = false
             }
         }
     }
@@ -27,9 +26,6 @@ final class LoginViewModel {
     private(set) var isLoggingIn = false
     var errorText: String?
     private(set) var statusText = ""
-    private(set) var needsManualWeb = false
-    var qrImage = ""
-    var qrState = "正在获取二维码…"
 
     private var sentPhone: String?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
@@ -92,8 +88,7 @@ final class LoginViewModel {
         let code = api?.responseCode
         let message: String? = if case .business(_, let message)? = api { message } else { nil }
         if code == 403 || code == 406 || code == 412 || message?.contains("安全验证") == true {
-            needsManualWeb = true
-            errorText = "登录服务要求验证，请在官方页面完成验证。"
+            showOfficialPanel(.phone)
         } else if code == 429 {
             errorText = "请求过于频繁，请稍后再试。"
         } else if !sendingCode, message?.contains("验证码") == true {
@@ -102,6 +97,17 @@ final class LoginViewModel {
         } else {
             errorText = sendingCode ? "验证码发送失败，请稍后重试。" : "登录未完成，请稍后重试。"
         }
+    }
+
+    func showOfficialPanel(_ panel: OfficialPanel) {
+        errorText = nil
+        statusText = ""
+        officialPanel = panel
+    }
+
+    func returnToPhoneForm() {
+        errorText = nil
+        officialPanel = nil
     }
 
     func cancelCountdown() {
@@ -119,7 +125,6 @@ final class LoginViewModel {
     private func begin(_ status: String) {
         statusText = status
         errorText = nil
-        needsManualWeb = false
     }
 
     private static func phoneNumber(from value: String) -> String? {
