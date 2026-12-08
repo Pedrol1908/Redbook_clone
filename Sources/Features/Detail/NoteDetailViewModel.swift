@@ -121,6 +121,7 @@ final class NoteDetailViewModel {
 
     /// 记录本地互动（赞过 / 收藏列表用）
     func syncLocalLog(note: Note, detail: NoteDetail) {
+        guard !note.isFromPublicFeed else { return }
         if detail.isLiked {
             InteractionLog.shared.record(note, kind: .liked)
         } else {
