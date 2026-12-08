@@ -108,16 +108,22 @@ enum DeviceFingerprint {
     }
 
     /// 登录/网页会话拿到官方 cookie 后，把官方的 a1 / webId 接管为本机设备身份，避免网页会话与签名用的 a1 不一致。
+    /// 整台设备一起换：a1 / webId / b1 必须来自同一次会话。
+    /// 只换其中一个会把设备拼成「混合设备」——签名里的 a1 和会话绑定的 a1 不是同一台，风控直接 406。
     static func adopt(from cookies: [HTTPCookie]) {
-        if let value = cookies.first(where: { $0.name == "a1" })?.value, !value.isEmpty {
-            UserDefaults.standard.set(value, forKey: a1Key)
+        guard let a1Value = cookies.first(where: { $0.name == "a1" })?.value, a1Value.count >= 20 else { return }
+        let webIdValue = cookies.first(where: { $0.name == "webId" || $0.name == "webid" })?.value
+        let b1Value = cookies.first(where: { $0.name == "b1" })?.value
+
+        UserDefaults.standard.set(a1Value, forKey: a1Key)
+        // 网页没给 webId 就按新 a1 重算，绝不让 a1 和 webId 各属一台设备
+        if let webIdValue, !webIdValue.isEmpty {
+            UserDefaults.standard.set(webIdValue, forKey: webIdKey)
+        } else {
+            UserDefaults.standard.set(md5Hex(a1Value), forKey: webIdKey)
         }
-        // b1 必须跟着 a1 一起换：只换 a1/webId 会把设备拼成一台「混合设备」，风控直接拒
-        if let value = cookies.first(where: { $0.name == "b1" })?.value, !value.isEmpty {
-            UserDefaults.standard.set(value, forKey: b1Key)
-        }
-        if let value = cookies.first(where: { $0.name == "webId" || $0.name == "webid" })?.value, !value.isEmpty {
-            UserDefaults.standard.set(value, forKey: webIdKey)
+        if let b1Value, !b1Value.isEmpty {
+            UserDefaults.standard.set(b1Value, forKey: b1Key)
         }
     }
 
