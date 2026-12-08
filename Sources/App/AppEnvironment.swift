@@ -168,6 +168,8 @@ final class AppEnvironment {
     /// 登录页可以只是临时 WebView 验证层，数据与浏览仍然走原生内核。
     @MainActor
     func completeLogin() async {
+        let cookies = await webBridge.cookieSnapshot()
+        DeviceFingerprint.adopt(from: cookies)
         await webBridge.snapshotCookies()
         await refreshAccount(reloadPage: true)
         // 登录成功后切回原生内核。
@@ -209,6 +211,8 @@ final class AppEnvironment {
     private func persistCurrentAccount(_ account: XHSAccount) async {
         guard !account.userId.isEmpty else { return }
         let cookies = await webBridge.cookieSnapshot()
+        // 官方页登录后，把官方 a1 / webId 接管为设备身份；否则 JSC 签名用的 a1 与 cookie 不一致，homefeed 会 406
+        DeviceFingerprint.adopt(from: cookies)
         var stored = AccountVault.list().first { $0.id == account.userId } ?? StoredAccount(
             id: account.userId,
             nickname: account.nickname,

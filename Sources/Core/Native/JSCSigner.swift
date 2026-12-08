@@ -19,6 +19,8 @@ final class JSCSigner {
     private var prepared = false
     private var initJSON = ""
     private var lastStage = "未开始"
+    /// 初始化时注入 JS 的 a1；与当前设备身份不一致时必须重建，否则签名与 cookie 的 a1 对不上（服务端 406）
+    private var signedA1 = ""
 
     // MARK: - 基础设施
 
@@ -44,6 +46,12 @@ final class JSCSigner {
 
     /// 只在签名队列上调用
     private func prepareOnQueue() -> String {
+        // 登录后 DeviceFingerprint.adopt 会把官方 a1 接管过来；a1 一变，旧 JSContext 里的 document.cookie 就过期了
+        if prepared, signedA1 != DeviceFingerprint.a1 {
+            ctx = nil
+            prepared = false
+            initJSON = ""
+        }
         if prepared { return initJSON }
         guard let context = JSContext() else { return "JSContext 创建失败" }
 
@@ -95,6 +103,7 @@ final class JSCSigner {
         let result = context.objectForKeyedSubscript("__xhsSignerInit")?.call(withArguments: [modules])
         ctx = context
         prepared = true
+        signedA1 = DeviceFingerprint.a1
         initJSON = result?.toString() ?? "nil"
         return initJSON
     }
