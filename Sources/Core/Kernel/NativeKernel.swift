@@ -49,9 +49,11 @@ final class NativeBrowseKernel: NativeKernel {
 
     func makeBrowseAPI() -> any XHSAPI {
         // native 内核固定用 JSC 签名：旧的抓包模板/伴生进程只适用于越狱机，留着会稳定 406。
-        XHSNativeClient(signer: SignatureFactory.native(), cookieProvider: { [weak self] in
+        let native = XHSNativeClient(signer: SignatureFactory.native(), cookieProvider: { [weak self] in
             self?.cookies() ?? []
         })
+        // 没登录时官方 JSON 接口会 406 / -104，这是游客权限而不是签名问题：回落到 SSR 页面
+        return HybridBrowseAPI(native: native)
     }
 
     func loadAccount() async -> XHSAccount? {

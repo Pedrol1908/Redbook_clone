@@ -93,12 +93,19 @@ struct LoginView: View {
                 Button {
                     model.step = .web
                 } label: {
-                    Label("需要完成一次安全验证", systemImage: "hand.tap")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.accent)
+                    HStack(spacing: 6) {
+                        Image(systemName: "hand.tap.fill")
+                        Text("完成安全验证")
+                            .font(Theme.Typography.scaled(15, weight: .semibold, relativeTo: .body))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Theme.Color.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 12)
+                .padding(.horizontal, 28)
+                .padding(.top, 14)
             }
 
             if let errorText = model.errorText {
@@ -358,6 +365,16 @@ struct LoginView: View {
             // 原生 login/code 被风控拦（406）：用隐藏官方弹窗提交同一个验证码，用户无感
             _ = await bridge.openLoginModal()
             _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
+            // 验证码本身就错了：别再把同一个码交给网页消耗一次
+            if error.localizedDescription.contains("验证码") {
+                model.isLoggingIn = false
+                model.code = ""
+                model.countdown = 0
+                model.statusText = ""
+                model.errorText = "验证码错误或已过期，重新获取一个。\n\n" + error.localizedDescription
+                Haptics.warning()
+                return
+            }
             let web = await bridge.submitSMSCode(model.code)
             var ok = await environment.verifyLoggedIn()
             if !ok, web.ok { model.statusText = web.message }
@@ -401,19 +418,25 @@ struct LoginView: View {
     private func loadQRCode() async {
         model.qrState = "正在获取二维码…"
         model.qrImage = ""
+        // 二维码是官方弹窗里的 DOM，先把页面加载出来，否则读不到
+        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
         guard await bridge.openLoginModal() else {
-            model.qrState = "官方登录弹窗没打开，请用官方页面登录"
+            model.qrState = "官方登录弹窗没打开，点下面「用官方页面登录」手动登录"
             return
         }
         _ = await bridge.switchToQRCodeTab()
-        let image = await bridge.readQRCodeImage()
-        guard !image.isEmpty else {
-            model.qrState = "没读到二维码，请用官方页面登录"
-            return
+        // 弹窗渲染二维码要时间，重试几轮再报错
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            let image = await bridge.readQRCodeImage()
+            if !image.isEmpty {
+                model.qrImage = image
+                model.qrState = "用小红书 App 扫码，成功后自动返回"
+                startPolling()
+                return
+            }
         }
-        model.qrImage = image
-        model.qrState = "等待扫码…"
-        startPolling()
+        model.qrState = "没读到二维码，点下面「用官方页面登录」手动登录"
     }
 
     private func startPolling() {
