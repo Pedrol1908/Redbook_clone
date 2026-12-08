@@ -7,6 +7,8 @@ enum APIError: LocalizedError {
     case decoding(String)
     case transport(String)
     case missingToken
+    case signInRequired
+    case accountSessionUnavailable
 
     var responseCode: Int? {
         switch self {
@@ -23,6 +25,8 @@ enum APIError: LocalizedError {
         case .decoding(let detail): return "数据解析失败：\(detail)"
         case .transport(let detail): return "连接失败：\(detail)"
         case .missingToken: return "未配置中转服务地址或令牌"
+        case .signInRequired: return "请登录后继续。"
+        case .accountSessionUnavailable: return "当前账号的浏览会话不可用，请重新登录。"
         }
     }
 }
@@ -34,12 +38,23 @@ struct BrowseFailure {
     init(_ error: Error, fallback: String) {
         let apiError = error as? APIError
         let code = apiError?.responseCode
-        requiresLogin = code == 401
+        switch apiError {
+        case .signInRequired?:
+            requiresLogin = true
+            message = "请登录后继续。"
+            return
+        case .accountSessionUnavailable?:
+            requiresLogin = true
+            message = "当前账号的浏览会话不可用，请重新登录。"
+            return
+        default:
+            requiresLogin = code == 401
+        }
 
         switch code {
         case 401:
-            message = "登录后可以继续查看。"
-        case 403, 406:
+            message = "浏览会话需要重新登录。"
+        case 403, 406, -104:
             message = "内容服务暂时无法提供这条内容。"
         case 429:
             message = "请求过于频繁，请稍后重试。"

@@ -25,10 +25,10 @@ final class GuestHTMLClient: XHSAPI {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let isFeed = trimmed.isEmpty || trimmed == "推荐" || trimmed == "发现"
         guard isFeed else {
-            throw APIError.business(code: -1, message: "游客只能看推荐流，搜索要登录")
+            throw APIError.signInRequired
         }
         guard page <= 1 else {
-            throw APIError.business(code: -1, message: "游客只能看第一屏，登录后可以一直翻")
+            return NotePage(notes: [], page: page, hasMore: false)
         }
         let state = try await fetchState(path: "/explore", query: [])
         let feeds = state.first("feed")?.first("feeds")?.arrayValue ?? []
@@ -145,56 +145,49 @@ final class GuestHTMLClient: XHSAPI {
     }
 }
 
-/// 混合数据源：有登录态走官方 JSON 接口，没有就走游客 HTML；登录后接口报错也回落到 HTML。
+/// 根据当前账号状态选择浏览数据源。
 final class HybridBrowseAPI: XHSAPI {
-    private let native: XHSNativeClient
-    private let guest: GuestHTMLClient
-
-    init(native: XHSNativeClient, guest: GuestHTMLClient = GuestHTMLClient()) {
-        self.native = native
-        self.guest = guest
+    enum Access {
+        case guest
+        case account
+        case sessionUnavailable
     }
 
-    private var hasSession: Bool {
-        NativeSession.cookies().contains { $0.name == "web_session" }
+    private let accountClient: any XHSAPI
+    private let guestClient: any XHSAPI
+    private let access: () -> Access
+
+    init(accountClient: any XHSAPI, guestClient: any XHSAPI = GuestHTMLClient(), access: @escaping () -> Access) {
+        self.accountClient = accountClient
+        self.guestClient = guestClient
+        self.access = access
+    }
+
+    private func client() throws -> any XHSAPI {
+        switch access() {
+        case .guest: return guestClient
+        case .account: return accountClient
+        case .sessionUnavailable: throw APIError.accountSessionUnavailable
+        }
     }
 
     func searchNotes(keyword: String, page: Int) async throws -> NotePage {
-        if hasSession {
-            do {
-                return try await native.searchNotes(keyword: keyword, page: page)
-            } catch {
-                return try await guest.searchNotes(keyword: keyword, page: page)
-            }
-        }
-        return try await guest.searchNotes(keyword: keyword, page: page)
+        try await client().searchNotes(keyword: keyword, page: page)
     }
 
     func refreshFeed() async throws -> NotePage {
-        if hasSession, let page = try? await native.refreshFeed(), !page.notes.isEmpty {
-            return page
-        }
-        return try await guest.refreshFeed()
+        try await client().refreshFeed()
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
-        if hasSession, let detail = try? await native.noteDetail(id: id) {
-            return detail
-        }
-        return try await guest.noteDetail(id: id)
+        try await client().noteDetail(id: id)
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {
-        if hasSession, let page = try? await native.comments(noteId: noteId, cursor: cursor) {
-            return page
-        }
-        return try await guest.comments(noteId: noteId, cursor: cursor)
+        try await client().comments(noteId: noteId, cursor: cursor)
     }
 
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {
-        if hasSession, let page = try? await native.replies(noteId: noteId, commentId: commentId, cursor: cursor) {
-            return page
-        }
-        return try await guest.replies(noteId: noteId, commentId: commentId, cursor: cursor)
+        try await client().replies(noteId: noteId, commentId: commentId, cursor: cursor)
     }
 }

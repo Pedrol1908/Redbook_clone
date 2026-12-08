@@ -45,6 +45,7 @@ enum MediaFilter: String, CaseIterable, Hashable {
     }
 }
 
+@MainActor
 @Observable
 final class SearchViewModel {
     var keyword: String = ""
@@ -57,6 +58,8 @@ final class SearchViewModel {
     var hotWords: [String] = []
     var isSearching = false
     var errorText: String?
+    private(set) var requiresLogin = false
+    @ObservationIgnored private var requestID = UUID()
     var suggestions: [String] = []
 
     /// 历史落 UserDefaults，重启还在
@@ -78,37 +81,66 @@ final class SearchViewModel {
     func submit(repository: NoteRepository, telemetry: Telemetry, client: WebViewClient? = nil) async {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        isSearching = true
+
+        let id = UUID()
+        requestID = id
+        let requestedScope = scope
+        let requestedMedia = media
+        notes = []
+        users = []
+        topics = []
         errorText = nil
+        requiresLogin = false
+        guard requestedScope == .notes || client != nil else {
+            isSearching = false
+            errorText = "当前数据源支持笔记搜索。"
+            return
+        }
+
+        isSearching = true
+        defer {
+            if requestID == id { isSearching = false }
+        }
+
         telemetry.track(TrackEvent(pointId: TrackPoint.searchSubmit, moduleId: TrackModule.search, extra: ["keyword": query]))
         SearchHistoryStore.shared.add(query)
         do {
-            switch scope {
+            var resultNotes: [Note] = []
+            var resultUsers: [UserCard] = []
+            var resultTopics: [TopicItem] = []
+            switch requestedScope {
             case .notes:
-                var list = try await repository.search(keyword: query, page: 1)
-                if media == .video { list = list.filter { $0.isVideo } }
-                if media == .image { list = list.filter { !$0.isVideo } }
-                notes = list
-                users = []
-                topics = []
-                if notes.isEmpty { errorText = "没搜到笔记" }
+                resultNotes = try await repository.search(keyword: query, page: 1)
+                if requestedMedia == .video { resultNotes = resultNotes.filter { $0.isVideo } }
+                if requestedMedia == .image { resultNotes = resultNotes.filter { !$0.isVideo } }
             case .users:
-                guard let client else { throw APIError.transport("用户搜索需要官方网页数据源") }
-                users = try await client.searchUsers(keyword: query)
-                notes = []
-                topics = []
-                if users.isEmpty { errorText = "没搜到用户" }
+                if let client {
+                    resultUsers = try await client.searchUsers(keyword: query)
+                }
             case .topics:
-                guard let client else { throw APIError.transport("话题搜索需要官方网页数据源") }
-                topics = try await client.searchTopics(keyword: query)
-                notes = try await repository.search(keyword: query, page: 1)
-                users = []
-                if topics.isEmpty && notes.isEmpty { errorText = "没搜到话题" }
+                if let client {
+                    resultTopics = try await client.searchTopics(keyword: query)
+                    resultNotes = try await repository.search(keyword: query, page: 1)
+                }
+            }
+            guard requestID == id, !Task.isCancelled else { return }
+            notes = resultNotes
+            users = resultUsers
+            topics = resultTopics
+            if notes.isEmpty, users.isEmpty, topics.isEmpty {
+                errorText = "没搜到" + requestedScope.title
             }
         } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            guard requestID == id, !Task.isCancelled else { return }
+            let failure = BrowseFailure(error, fallback: "暂时无法搜索，请重试。")
+            requiresLogin = failure.requiresLogin
+            switch (error as? APIError)?.responseCode {
+            case 403, 406, -104:
+                errorText = "小红书暂未允许当前浏览会话执行搜索。"
+            default:
+                errorText = failure.message
+            }
         }
-        isSearching = false
     }
 
     func updateSuggestions(bridge: XHSWebBridge, keyword: String) async {

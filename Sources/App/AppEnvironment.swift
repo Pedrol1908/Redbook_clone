@@ -109,13 +109,11 @@ final class AppEnvironment {
             CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
             await refreshAccount(reloadPage: false)
         } else {
-            await kernel.start()
-            account = await kernel.loadAccount()
-            // 旧版本可能把游客会话存成了账号：启动时用 user/me 复核，guest 就清掉
-            if account != nil, await verifyLoggedIn() == false {
-                await kernel.logout()
-                account = nil
-                CrashReporter.mark("bootstrap: guest session cleared")
+            let startupKernel = kernel
+            await startupKernel.start()
+            let restoredAccount = await startupKernel.loadAccount()
+            if kernel === startupKernel, !Task.isCancelled {
+                account = restoredAccount
             }
         }
         CrashReporter.mark("bootstrap done kernel=\(kernel.kind.rawValue) loggedIn=\(account?.isLoggedIn ?? false)")

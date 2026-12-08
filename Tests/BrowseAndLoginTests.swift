@@ -122,6 +122,129 @@ final class BrowseAndLoginTests: XCTestCase {
         XCTAssertEqual(model.phone, "13800000000")
     }
 
+    @MainActor
+    func testAccountErrorsNeverFallBackToGuestSearch() async {
+        var accountCalls = 0
+        var guestCalls = 0
+        var access = HybridBrowseAPI.Access.account
+        let api = HybridBrowseAPI(
+            accountClient: BrowseTestAPI(search: { _, _ in
+                accountCalls += 1
+                throw APIError.business(code: -104, message: nil)
+            }),
+            guestClient: BrowseTestAPI(search: { _, _ in
+                guestCalls += 1
+                return Self.page([Self.note("public")])
+            }),
+            access: { access }
+        )
+
+        do {
+            _ = try await api.searchNotes(keyword: "旅行", page: 1)
+            XCTFail("Expected the account search error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.responseCode, -104)
+        }
+
+        access = .sessionUnavailable
+        do {
+            _ = try await api.searchNotes(keyword: "旅行", page: 1)
+            XCTFail("Expected an unavailable account session")
+        } catch {
+            guard case .accountSessionUnavailable? = error as? APIError else {
+                XCTFail("Expected an unavailable account session, got \(error)")
+                return
+            }
+        }
+
+        XCTAssertEqual(accountCalls, 1)
+        XCTAssertEqual(guestCalls, 0)
+        access = .guest
+        let publicPage = try? await api.refreshFeed()
+        XCTAssertEqual(publicPage?.notes.map(\.id), ["public"])
+        XCTAssertEqual(guestCalls, 1)
+    }
+
+    @MainActor
+    func testFeedAppendsUniqueNotesUntilProviderStopsPagination() async {
+        var requestedPages: [Int] = []
+        let api = BrowseTestAPI(search: { _, page in
+            requestedPages.append(page)
+            switch page {
+            case 1: return NotePage(notes: [Self.note("first")], page: page, hasMore: true)
+            case 2: return NotePage(notes: [Self.note("first"), Self.note("second"), Self.note("second")],
+                                    page: page, hasMore: true)
+            case 3: return NotePage(notes: [Self.note("third")], page: page, hasMore: false)
+            default: throw APIError.http(500)
+            }
+        })
+        let model = FeedViewModel()
+        let repository = NoteRepository(api: api)
+        let selection = Self.selection("推荐")
+
+        await model.load(selection, repository: repository, client: nil)
+        XCTAssertTrue(model.hasMore)
+        await model.loadMore(selection, repository: repository)
+        await model.loadMore(selection, repository: repository)
+        await model.loadMore(selection, repository: repository)
+
+        XCTAssertEqual(requestedPages, [1, 2, 3])
+        XCTAssertEqual(model.visibleNotes.map(\.id), ["first", "second", "third"])
+        XCTAssertFalse(model.hasMore)
+    }
+
+    @MainActor
+    func testRepeatedPaginationPageStopsLoadingWithoutDuplicatingNotes() async {
+        var requestedPages: [Int] = []
+        let api = BrowseTestAPI(search: { _, page in
+            requestedPages.append(page)
+            return NotePage(notes: [Self.note("first")], page: page, hasMore: true)
+        })
+        let model = FeedViewModel()
+        let repository = NoteRepository(api: api)
+        let selection = Self.selection("推荐")
+
+        await model.load(selection, repository: repository, client: nil)
+        await model.loadMore(selection, repository: repository)
+        await model.loadMore(selection, repository: repository)
+
+        XCTAssertEqual(requestedPages, [1, 2])
+        XCTAssertEqual(model.visibleNotes.map(\.id), ["first"])
+        XCTAssertFalse(model.hasMore)
+    }
+
+    @MainActor
+    func testRefreshDiscardsAStaleNextPage() async {
+        let moreStarted = expectation(description: "Next page requested")
+        let (moreStream, moreResult) = AsyncStream<NotePage>.makeStream()
+        var firstPageRequests = 0
+        let api = BrowseTestAPI(search: { _, page in
+            if page == 2 {
+                moreStarted.fulfill()
+                var response = moreStream.makeAsyncIterator()
+                return await response.next() ?? NotePage(notes: [], page: 2, hasMore: false)
+            }
+            firstPageRequests += 1
+            return NotePage(notes: [Self.note(firstPageRequests == 1 ? "original" : "refreshed")],
+                            page: 1, hasMore: true)
+        })
+        let repository = NoteRepository(api: api)
+        let model = FeedViewModel()
+        let selection = Self.selection("推荐")
+
+        await model.load(selection, repository: repository, client: nil)
+        let pending = Task { await model.loadMore(selection, repository: repository) }
+        await fulfillment(of: [moreStarted], timeout: 5)
+        await model.load(selection, repository: repository, client: nil, refreshing: true)
+        moreResult.yield(NotePage(notes: [Self.note("stale")], page: 2, hasMore: false))
+        moreResult.finish()
+        await pending.value
+
+        XCTAssertEqual(model.visibleNotes.map(\.id), ["refreshed"])
+        XCTAssertTrue(model.hasMore)
+        XCTAssertFalse(model.isLoadingMore)
+    }
+
     private static func selection(_ topic: String) -> FeedViewModel.Selection {
         FeedViewModel.Selection(channel: .recommend, topic: topic, city: "", sourceVersion: 0)
     }

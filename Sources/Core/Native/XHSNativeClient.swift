@@ -74,13 +74,15 @@ final class XHSNativeClient: XHSAPI {
 
         let json = try await post(path: path, payload: payload)
         let data = json.first("data") ?? json
-        let items = data.first("items", "feeds", "notes")?.arrayValue ?? []
+        guard let items = data.first("items", "feeds", "notes")?.arrayValue else {
+            throw APIError.decoding("笔记列表缺失")
+        }
         let notes = items.compactMap { item -> Note? in
             let card = item.first("note_card", "noteCard") ?? item
             return Note(json: card)
         }
-        guard !notes.isEmpty else {
-            throw APIError.decoding("原生接口没返回笔记：\(Self.lastError)")
+        if !items.isEmpty, notes.isEmpty {
+            throw APIError.decoding("笔记列表格式无法读取")
         }
         // 顺手记录 xsec_token，详情页要用
         for item in items {
@@ -90,7 +92,8 @@ final class XHSNativeClient: XHSAPI {
                 NoteTokenStore.shared.set(token, for: id)
             }
         }
-        return NotePage(notes: notes, page: page, hasMore: true)
+        let hasMore = data.first("has_more", "hasMore")?.boolValue ?? !notes.isEmpty
+        return NotePage(notes: notes, page: page, hasMore: hasMore && !notes.isEmpty)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {

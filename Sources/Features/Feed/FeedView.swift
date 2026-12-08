@@ -34,6 +34,9 @@ struct FeedView: View {
                             .foregroundStyle(Theme.Color.secondaryText)
                     }
                     content
+                    if feedClient == nil, !model.visibleNotes.isEmpty {
+                        paginationFooter
+                    }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.bottom, Theme.Spacing.l)
@@ -253,7 +256,7 @@ struct FeedView: View {
             WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
                 ForEach(model.visibleNotes) { note in
                     NavigationLink(value: DetailRoute.note(note)) {
-                        NoteCard(note: note)
+                        NoteCard(note: note, loadsImagesWhenVisible: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("note-card")
@@ -287,6 +290,38 @@ struct FeedView: View {
                 }
             }
         }
+    }
+
+    private var paginationFooter: some View {
+        Group {
+            if model.isLoadingMore {
+                ProgressView("正在加载更多…")
+            } else if let failure = model.paginationFailure {
+                VStack(spacing: Theme.Spacing.s) {
+                    Text(failure.message)
+                    Button("重试加载更多") { requestNextPage() }
+                }
+            } else if model.hasMore {
+                Button("加载更多") { requestNextPage() }
+            } else {
+                Text("当前推荐已加载完")
+            }
+        }
+        .font(Theme.Typography.meta)
+        .foregroundStyle(Theme.Color.secondaryText)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .onScrollVisibilityChange(threshold: 0.6) { visible in
+            if visible, model.paginationFailure == nil {
+                requestNextPage()
+            }
+        }
+    }
+
+    private func requestNextPage() {
+        guard model.hasMore, !model.isLoadingMore else { return }
+        let requested = selection
+        let repository = environment.repository
+        Task { await model.loadMore(requested, repository: repository) }
     }
 
     private func noteLink(_ note: Note) -> String {

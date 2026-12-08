@@ -2,14 +2,24 @@ import SwiftUI
 
 struct NoteCard: View {
     let note: Note
+    var loadsImagesWhenVisible = false
+    @State private var isVisible = false
+
+    private var loadsImages: Bool { !loadsImagesWhenVisible || isVisible }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                RemoteImage(url: note.coverURL, maxPixel: 540)
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(note.aspectRatio, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                Group {
+                    if loadsImages {
+                        RemoteImage(url: note.coverURL, maxPixel: 540)
+                    } else {
+                        Theme.Color.surface
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(note.aspectRatio, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
 
                 // 地点标签：官方卡片左下角那个胶囊
                 if !note.poiName.isEmpty {
@@ -52,7 +62,7 @@ struct NoteCard: View {
                 .padding(.top, 6)
 
             HStack(spacing: 6) {
-                if let avatar = note.authorAvatarURL {
+                if loadsImages, let avatar = note.authorAvatarURL {
                     RemoteImage(url: avatar, maxPixel: 96, showsProgress: false)
                         .frame(width: 20, height: 20)
                         .clipShape(Circle())
@@ -77,6 +87,9 @@ struct NoteCard: View {
             .padding(.top, 4)
         }
         .contentShape(Rectangle())
+        .onScrollVisibilityChange(threshold: 0.02) { visible in
+            if loadsImagesWhenVisible { isVisible = visible }
+        }
     }
 
     static func likeText(_ count: Int) -> String {

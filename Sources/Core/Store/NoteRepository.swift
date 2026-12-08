@@ -13,21 +13,25 @@ final class NoteRepository {
 
     @MainActor
     func search(keyword: String, page: Int) async throws -> [Note] {
-        let result = try await api.searchNotes(keyword: keyword, page: page)
-        if !result.notes.isEmpty {
-            recent = result.notes
-        }
-        return result.notes
+        try await searchPage(keyword: keyword, page: page).notes
     }
 
-    /// 下拉刷新：走数据源自己的刷新路径（网页数据源会滚动加载更新的内容）
     @MainActor
-    func refreshFeed() async throws -> [Note] {
+    func searchPage(keyword: String, page: Int) async throws -> NotePage {
+        let result = try await api.searchNotes(keyword: keyword, page: page)
+        if page == 1, !result.notes.isEmpty {
+            recent = result.notes
+        }
+        return result
+    }
+
+    @MainActor
+    func refreshFeedPage() async throws -> NotePage {
         let result = try await api.refreshFeed()
         if !result.notes.isEmpty {
             recent = result.notes
         }
-        return result.notes
+        return result
     }
 
     @MainActor

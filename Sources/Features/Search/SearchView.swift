@@ -5,6 +5,7 @@ struct SearchView: View {
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
     @State private var columns = 2
+    @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
 
     private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
@@ -34,6 +35,10 @@ struct SearchView: View {
                             .font(Theme.Typography.meta)
                             .foregroundStyle(Theme.Color.secondaryText)
                             .padding(.vertical, Theme.Spacing.m)
+                        if model.requiresLogin, environment.account?.isLoggedIn != true {
+                            Button("登录小红书") { showLogin = true }
+                                .buttonStyle(.bordered)
+                        }
                     }
 
                     if model.isSearching && !hasResults {
@@ -88,6 +93,7 @@ struct SearchView: View {
                     UserProfileView(userId: userId)
                 }
             }
+            .sheet(isPresented: $showLogin) { LoginView() }
             .task { await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil) }
         }
     }

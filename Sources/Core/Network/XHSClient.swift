@@ -11,7 +11,8 @@ struct XHSClient: XHSAPI {
         try validate(envelope)
         let items = envelope.data.first("items", "notes", "list", "data")?.arrayValue ?? []
         let notes = items.compactMap(Note.init(json:))
-        return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
+        let hasMore = envelope.data.first("has_more", "hasMore")?.boolValue ?? !notes.isEmpty
+        return NotePage(notes: notes, page: page, hasMore: hasMore && !notes.isEmpty)
     }
 
     func refreshFeed() async throws -> NotePage {

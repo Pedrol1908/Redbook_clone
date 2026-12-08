@@ -52,14 +52,26 @@ final class NativeBrowseKernel: NativeKernel {
         let native = XHSNativeClient(signer: SignatureFactory.native(), cookieProvider: { [weak self] in
             self?.cookies() ?? []
         })
-        // 没登录时官方 JSON 接口会 406 / -104，这是游客权限而不是签名问题：回落到 SSR 页面
-        return HybridBrowseAPI(native: native)
+        return HybridBrowseAPI(accountClient: native) { [weak self] in
+            self?.browseAccess() ?? .guest
+        }
     }
 
     func loadAccount() async -> XHSAccount? {
-        // 只有设备身份 cookie 不算已登录，必须有 web_session 才恢复账号快照。
-        guard cookies().contains(where: { $0.name == "web_session" }) else { return nil }
-        return accountStore.load()
+        let account = accountStore.load()
+        return account?.isLoggedIn == true ? account : nil
+    }
+
+    private func browseAccess() -> HybridBrowseAPI.Access {
+        guard let account = accountStore.load(), account.isLoggedIn else { return .guest }
+        guard !account.userId.isEmpty, AccountVault.current() == account.userId,
+              AccountVault.cookies(for: account.userId).contains(where: {
+                  $0.name == "web_session" && ($0.expiresDate ?? .distantFuture) > .now
+              })
+        else {
+            return .sessionUnavailable
+        }
+        return .account
     }
 
     func cookies() -> [HTTPCookie] {
