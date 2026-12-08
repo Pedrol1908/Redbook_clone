@@ -28,6 +28,11 @@ final class XHSCloneUITests: XCTestCase {
     func testOpenNoteDetail() throws {
         let app = launch()
         openFirstNote(app)
+
+        let backButton = app.navigationBars["笔记"].buttons.firstMatch
+        XCTAssertTrue(backButton.waitForExistence(timeout: 15))
+        backButton.tap()
+        XCTAssertTrue(app.tabBars.buttons["首页"].waitForExistence(timeout: 15))
     }
 
     /// 视频笔记：详情页里挂播放器，同样不能崩
@@ -36,21 +41,29 @@ final class XHSCloneUITests: XCTestCase {
         openFirstNote(app)
     }
 
-    /// 两个入口都切一遍（Dock 是自绘的，按钮带 accessibilityLabel）
-    func testTabs() throws {
+    func testBrowseTabsAndSearch() throws {
         let app = launch()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "App 没起来")
-        for name in ["我", "首页"] {
-            let button = app.buttons[name].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 15), "没有 \(name) 入口")
-            button.tap()
-            XCTAssertEqual(app.state, .runningForeground, "切到 \(name) 后崩了")
-        }
-        let search = app.buttons["搜索"].firstMatch
-        if search.waitForExistence(timeout: 5) {
-            search.tap()
-            XCTAssertEqual(app.state, .runningForeground, "打开搜索后崩了")
-        }
+        let tabs = app.tabBars.firstMatch
+        let home = tabs.buttons["首页"]
+        XCTAssertTrue(home.waitForExistence(timeout: 15))
+        XCTAssertFalse(tabs.buttons["购物"].exists)
+        XCTAssertFalse(tabs.buttons["发布"].exists)
+        XCTAssertFalse(tabs.buttons["消息"].exists)
+
+        let profile = tabs.buttons["我"]
+        XCTAssertTrue(profile.exists)
+        profile.tap()
+        XCTAssertTrue(app.buttons["登录小红书"].firstMatch.waitForExistence(timeout: 15))
+
+        home.tap()
+        let search = app.navigationBars["首页"].buttons["搜索"]
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        search.tap()
+
+        let searchBar = app.navigationBars["搜索"]
+        XCTAssertTrue(searchBar.waitForExistence(timeout: 15))
+        searchBar.buttons["关闭"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
     }
 
     /// 真实启动路径：native 内核 + 钥匙串 + 启动恢复，全部都要跑一遍，不能崩。

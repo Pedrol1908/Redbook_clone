@@ -30,15 +30,14 @@ struct NoteDetailView: View {
             }
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 150)
+            .padding(.bottom, Theme.Spacing.m)
         }
         .accessibilityIdentifier("note-detail")
         .background(Theme.Color.background)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
-        // 进入帖子后收起底部 Dock，只有首页层级才显示
         .toolbar(.hidden, for: .tabBar)
-        .overlay(alignment: .bottom) { actionBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .overlay(alignment: .top) {
             if let toast = model.toastText {
                 Text(toast)

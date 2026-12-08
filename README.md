@@ -1,8 +1,6 @@
 # XHSClone
 
-小红书风格的原生 iOS 客户端（**只读浏览版**）。SwiftUI + **iOS 26 起**，直接用系统 Liquid Glass（系统 TabView + `.glassEffect`）。
-
-> **2026-12-07 内核转向**：浏览链路改为「官方接口 + JSC 签名 + 原生 SwiftUI」，不再以官网 Web（WKWebView）当内核。开工顺序、接口清单与验收标准见 [Docs/native-kernel-start-plan.md](Docs/native-kernel-start-plan.md)。
+XHSClone 是以 `com.example.xhsclone` 构建的独立 iOS 工程。首页和「我」使用 iOS 26 的系统 Liquid Glass 底栏，搜索在首页工具栏，登录入口在「我」。购物、发布和消息的页面目录已从应用构建目标排除。
 
 - 数据源：JustOneAPI 小红书只读四接口（搜索 / 详情 / 评论 / 回复），经自建中转服务转发，客户端不持有 Token
 - 设计参考：Apple *Graphics, Drawing and Animation*、*Adopting Liquid Glass*
@@ -22,8 +20,7 @@ open XHSClone.xcodeproj
 
 **没有 Mac：** 四条路线，见 `Docs/build-without-mac.md`。默认走 GitHub Actions 出未签名 ipa（`.github/workflows/ios-unsigned-ipa.yml` 已配好），签名装机二选一：Windows + Sideloadly，或在 iPhone 上用 Minis（iSH）的 `ios-dev` skill 本机直签直装（不需要数据线）。
 
-默认 `AppSettings.useFixtures = true`，直接跑起来看到的是 `Resources/Fixtures` 里的样例数据，不消耗接口额度。
-要接真实数据：部署 `Tools/relay-worker.js`，把 `Resources/Info.plist` 的 `RelayBaseURL` 改成你的 Worker 域名，然后在「我 → 数据源」里关掉样例数据。
+导航、搜索和帖子详情的 UI 测试使用启动参数 `-xhsclone-uitest`，从 `Resources/Fixtures` 读取样例。真机登录及真实帖子加载需要单独验证。
 
 ## 里程碑状态
 
@@ -71,6 +68,6 @@ Docs/                   api-contract、liquid-glass、architecture-mapping、m0-
 
 ## 边界
 
-- 只读：不做登录、发布、点赞、私信（第三方接口不提供）
+- 以浏览为主。「我」保留现有手机号登录入口，登录和浏览数据由本工程的数据源处理。
 - 不搬品牌资产：App 名、图标、主色都与小红书不同
 - 接口随时可能变：`JSONValue` 容错解码 + 多候选键，字段改名不会直接崩

@@ -20,8 +20,6 @@ final class AppEnvironment {
     var webClient: WebViewClient { WebViewClient(bridge: webBridge) }
     /// 当前选中的 Tab（登录成功后要跳回首页）
     var selectedTab: RootTabView.AppTab = .feed
-    /// 搜索浮层开关（搜索不再是 Tab）
-    var showSearch: Bool = false
     /// 当前登录账号：启动先吃本地快照，再被网页状态覆盖。
     private(set) var account: XHSAccount?
     /// 钥匙串里保存的账号（多账号）
@@ -34,8 +32,6 @@ final class AppEnvironment {
     private(set) var isBootstrapping = false
     /// 安全模式：上次启动在网页内核流程里崩过，这次先不挂 WebView
     var safeMode: Bool = false
-    /// 消息未读数（Dock 角标）
-    private(set) var unreadCount: Int = 0
 
     private let accountStore: AccountStore
 
@@ -112,7 +108,6 @@ final class AppEnvironment {
             _ = await webBridge.waitUntilMounted(timeout: 8)
             CrashReporter.mark("webview mounted=\(webBridge.kernelText)")
             await refreshAccount(reloadPage: false)
-            await refreshUnread()
         } else {
             await kernel.start()
             account = await kernel.loadAccount()
@@ -125,14 +120,6 @@ final class AppEnvironment {
         }
         CrashReporter.mark("bootstrap done kernel=\(kernel.kind.rawValue) loggedIn=\(account?.isLoggedIn ?? false)")
         LaunchGuard.finish()
-    }
-
-    /// 读消息未读数（给 Dock 角标）
-    @MainActor
-    func refreshUnread() async {
-        guard kernel.kind == .web else { unreadCount = 0; return }
-        let count = await webBridge.readUnreadCount()
-        unreadCount = max(0, count)
     }
 
     /// 安全模式下手动重试网页内核

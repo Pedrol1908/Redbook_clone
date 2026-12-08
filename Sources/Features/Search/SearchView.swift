@@ -73,6 +73,11 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):

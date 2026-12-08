@@ -6,11 +6,10 @@ struct FeedView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = FeedViewModel()
     @State private var showLogin = false
-    @State private var showSidebar = false
+    @State private var showSearch = false
     @State private var columns = 2
     @State private var path: [DetailRoute] = []
     @State private var toast: String?
-    @State private var topNoteId: String?
     @State private var sheetKind: InteractionLog.Kind?
     @State private var showSettings = false
 
@@ -22,31 +21,29 @@ struct FeedView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack(alignment: .leading) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                            channelBar
-                            content
-                        }
-                        .padding(.horizontal, Theme.Spacing.m)
-                        .padding(.bottom, 120)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                    if visibleChannels.count > 1 {
+                        ScrollView(.horizontal) { channelSegments }
+                            .scrollIndicators(.hidden)
                     }
-                    .onAppear {
-                        guard let anchor = topNoteId else { return }
-                        proxy.scrollTo(anchor, anchor: .top)
-                    }
+                    channelBar
+                    content
                 }
-
-                if showSidebar {
-                    sidebar
-                }
+                .padding(.horizontal, Theme.Spacing.m)
+                .padding(.bottom, Theme.Spacing.l)
             }
             .background { AppBackdrop() }
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
-            // 系统导航栏整条隐藏：那层大玻璃条会和三个按钮叠在一起
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) { topBar }
+            .navigationTitle("首页")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { browseMenu }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("搜索", systemImage: "magnifyingglass") { showSearch = true }
+                        .labelStyle(.iconOnly)
+                }
+            }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .note(let note):
@@ -85,6 +82,7 @@ struct FeedView: View {
                     }
                 }
             }
+            .sheet(isPresented: $showSearch) { SearchView() }
             .sheet(isPresented: $showLogin) { LoginView() }
             .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
             .sheet(item: $sheetKind) { kind in
@@ -105,7 +103,7 @@ struct FeedView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.black.opacity(0.7), in: Capsule())
-                        .padding(.bottom, 90)
+                        .padding(.bottom, Theme.Spacing.m)
                 }
             }
             .overlay(alignment: .top) {
@@ -122,46 +120,7 @@ struct FeedView: View {
         }
     }
 
-    // MARK: - 顶部条（自绘，不带大背景）
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                withAnimation(.snappy) { showSidebar = true }
-                Haptics.tap()
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Theme.Color.primaryText)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("打开侧边栏")
-
-            Spacer(minLength: 0)
-            channelSegments
-            Spacer(minLength: 0)
-
-            Button {
-                environment.selectedTab = .compose
-                Haptics.tap()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Theme.Color.primaryText)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("发布")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-    }
-
-    // MARK: - 顶部三段
+    // MARK: - 频道
 
     private var visibleChannels: [FeedChannel] {
         environment.kernel.kind == .web ? FeedChannel.allCases : [.recommend]
@@ -244,97 +203,16 @@ struct FeedView: View {
         }
     }
 
-    // MARK: - 侧边栏
-
-    private var sidebar: some View {
-        ZStack(alignment: .leading) {
-            Color.black.opacity(0.35)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.snappy) { showSidebar = false }
-                }
-
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Theme.Spacing.m) {
-                    if let avatar = environment.account?.avatarURL {
-                        RemoteImage(url: avatar, maxPixel: 120, showsProgress: false)
-                            .frame(width: 44, height: 44)
-                            .clipShape(Circle())
-                    } else {
-                        Circle().fill(Theme.Color.surface)
-                            .frame(width: 44, height: 44)
-                            .overlay { Image(systemName: "person.fill").foregroundStyle(Theme.Color.secondaryText) }
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(environment.account?.nickname.isEmpty == false ? (environment.account?.nickname ?? "") : "未登录")
-                            .font(Theme.Typography.scaled(16, weight: .semibold, relativeTo: .body))
-                            .foregroundStyle(Theme.Color.primaryText)
-                        Text(environment.account?.redId.isEmpty == false ? "小红书号 \(environment.account?.redId ?? "")" : "登录后同步你的数据")
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
-                    }
-                    Spacer()
-                }
-                .padding(Theme.Spacing.l)
-
-                Divider()
-
-                sidebarRow("浏览记录", icon: "clock.arrow.circlepath") { sheetKind = .history }
-                sidebarRow("我的收藏", icon: "star") { sheetKind = .collected }
-                sidebarRow("赞过", icon: "heart") { sheetKind = .liked }
-                sidebarRow("我的草稿", icon: "doc.text") {
-                    showSidebar = false
-                    environment.selectedTab = .compose
-                }
-
-                Divider().padding(.vertical, Theme.Spacing.s)
-
-                sidebarRow("搜索", icon: "magnifyingglass") {
-                    showSidebar = false
-                    environment.selectedTab = .search
-                }
-                sidebarRow("设置", icon: "gearshape") { showSettings = true }
-
-                Spacer()
-
-                Button {
-                    withAnimation(.snappy) { showSidebar = false }
-                } label: {
-                    Text("关闭")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .padding(Theme.Spacing.l)
-            }
-            .frame(width: 300)
-            .frame(maxHeight: .infinity)
-            .background(.regularMaterial)
-            .transition(.move(edge: .leading))
-        }
-        .transition(.opacity)
-    }
-
-    private func sidebarRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            showSidebar = false
-            action()
+    private var browseMenu: some View {
+        Menu {
+            Button("浏览记录", systemImage: "clock.arrow.circlepath") { sheetKind = .history }
+            Button("我的收藏", systemImage: "star") { sheetKind = .collected }
+            Button("赞过", systemImage: "heart") { sheetKind = .liked }
+            Button("设置", systemImage: "gearshape") { showSettings = true }
         } label: {
-            HStack(spacing: Theme.Spacing.m) {
-                Image(systemName: icon)
-                    .font(.system(size: 16))
-                    .frame(width: 24)
-                Text(title)
-                    .font(Theme.Typography.body)
-                Spacer()
-            }
-            .foregroundStyle(Theme.Color.primaryText)
-            .padding(.horizontal, Theme.Spacing.l)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
+            Label("浏览菜单", systemImage: "line.3.horizontal")
+                .labelStyle(.iconOnly)
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 内容
@@ -425,7 +303,6 @@ struct FeedView: View {
                         }
                     }
                     .onAppear {
-                        if topNoteId == nil { topNoteId = note.id }
                         environment.telemetry.track(
                             TrackEvent(pointId: TrackPoint.feedImpression, moduleId: TrackModule.feed, extra: ["note_id": note.id])
                         )

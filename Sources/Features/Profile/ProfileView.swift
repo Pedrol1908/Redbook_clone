@@ -44,7 +44,7 @@ struct ProfileView: View {
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.top, Theme.Spacing.s)
-                .padding(.bottom, 130)
+                .padding(.bottom, Theme.Spacing.l)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
