@@ -24,122 +24,77 @@ enum ChannelScope: String, CaseIterable, Hashable {
     }
 }
 
+@MainActor
 @Observable
 final class FeedViewModel {
-    var notes: [Note] = []
-    var isLoading = false
-    var errorText: String?
-    var keyword: String = "推荐"
-    var hasLoadedOnce = false
-    var channel: FeedChannel = .recommend
-    /// 官方首页顶部频道（推荐 / 穿搭 / 美食 …）
-    var channels: [String] = []
-    var selectedChannel: String = "推荐"
-    var scope: ChannelScope = .all
-    /// 「不感兴趣」的笔记，本地过滤
-    var hidden: Set<String> = []
+    struct Selection: Hashable {
+        let channel: FeedChannel
+        let topic: String
+        let city: String
+        let sourceVersion: Int
+    }
 
-    static let fallbackKeywords = ["推荐", "穿搭", "美食", "彩妆", "影视", "职场", "情感", "家居", "游戏", "旅行", "健身"]
+    private(set) var notes: [Note] = []
+    private(set) var isLoading = false
+    private(set) var failure: BrowseFailure?
+    var channel: FeedChannel = .recommend
+    var selectedChannel = "推荐"
+    var scope: ChannelScope = .all
+    private(set) var channels: [String] = []
+    private var hidden: Set<String> = []
+
+    @ObservationIgnored private var activeSelection: Selection?
+    @ObservationIgnored private var loadedSelection: Selection?
+    @ObservationIgnored private var requestID = UUID()
+    @ObservationIgnored private var channelsVersion: Int?
+
+    private static let fallbackKeywords = ["推荐", "穿搭", "美食", "彩妆", "影视", "职场", "情感", "家居", "游戏", "旅行", "健身"]
 
     var visibleNotes: [Note] {
         notes.filter { !hidden.contains($0.id) }
     }
 
-    func load(repository: NoteRepository, force: Bool = false) async {
-        if hasLoadedOnce && !force { return }
-        isLoading = true
-        errorText = nil
-        do {
-            notes = try await repository.search(keyword: keyword, page: 1)
-            hasLoadedOnce = true
-        } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-        isLoading = false
-    }
+    func load(
+        _ selection: Selection,
+        repository: NoteRepository,
+        client: WebViewClient?,
+        refreshing: Bool = false
+    ) async {
+        guard !Task.isCancelled else { return }
+        if !refreshing, loadedSelection == selection, failure == nil { return }
+        if refreshing, isLoading, activeSelection == selection { return }
 
-    func refresh(repository: NoteRepository) async {
-        guard !isLoading else { return }
-        isLoading = true
-        errorText = nil
-        do {
-            var fresh = try await repository.refreshFeed()
-            if fresh.isEmpty {
-                fresh = try await repository.search(keyword: keyword, page: 1)
-            }
-            if !fresh.isEmpty {
-                notes = fresh
-                hasLoadedOnce = true
-            }
-        } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if activeSelection != selection {
+            notes = []
+            loadedSelection = nil
         }
-        isLoading = false
-    }
-
-    /// 关注流：走官方首页的「关注」频道
-    func loadFollowing(client: WebViewClient) async {
-        guard !isLoading else { return }
+        activeSelection = selection
+        let id = UUID()
+        requestID = id
+        failure = nil
         isLoading = true
-        errorText = nil
-        do {
-            let page = try await client.followingFeed()
-            notes = page.notes
-            hasLoadedOnce = true
-        } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        defer {
+            if requestID == id { isLoading = false }
         }
-        isLoading = false
-    }
 
-    /// 同城：官方首页有同城频道就用它，没有就回落推荐
-    func loadCity(client: WebViewClient, cityName: String) async {
-        guard !isLoading else { return }
-        isLoading = true
-        errorText = nil
         do {
-            let page = try await client.channelFeed(name: cityName)
-            notes = page.notes
-            hasLoadedOnce = true
+            let result = try await fetch(selection, repository: repository, client: client, refreshing: refreshing)
+            guard requestID == id, !Task.isCancelled else { return }
+            var seen: Set<String> = []
+            notes = result.filter { seen.insert($0.id).inserted }
+            loadedSelection = selection
         } catch {
-            do {
-                let page = try await client.channelFeed(name: "同城")
-                notes = page.notes
-                hasLoadedOnce = true
-            } catch {
-                errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
-        }
-        isLoading = false
-    }
-
-    func loadChannels(client: WebViewClient? = nil) async {
-        var list: [String] = []
-        if let client { list = await client.channels() }
-        if !list.isEmpty {
-            channels = list
-        } else if channels.isEmpty {
-            channels = Self.fallbackKeywords
+            guard requestID == id, !Task.isCancelled else { return }
+            failure = BrowseFailure(error, fallback: "暂时无法加载信息流，请重试。")
         }
     }
 
-    func selectChannel(_ name: String, repository: NoteRepository, client: WebViewClient? = nil) async {
-        guard name != selectedChannel else { return }
-        selectedChannel = name
-        keyword = name
-        isLoading = true
-        errorText = nil
-        do {
-            if let client, let page = try? await client.channelFeed(name: name), !page.notes.isEmpty {
-                notes = page.notes
-            } else {
-                notes = try await repository.search(keyword: name, page: 1)
-            }
-            hasLoadedOnce = true
-        } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-        isLoading = false
+    func loadChannels(client: WebViewClient?, sourceVersion: Int) async {
+        guard channelsVersion != sourceVersion else { return }
+        let list = await client?.channels() ?? []
+        guard !Task.isCancelled else { return }
+        channels = list.isEmpty ? Self.fallbackKeywords : list
+        channelsVersion = sourceVersion
     }
 
     func hide(_ note: Note) {
@@ -147,11 +102,30 @@ final class FeedViewModel {
         Haptics.warning()
     }
 
-    func select(keyword: String, repository: NoteRepository) async {
-        guard keyword != self.keyword else { return }
-        self.keyword = keyword
-        notes = []
-        hasLoadedOnce = false
-        await load(repository: repository, force: true)
+    private func fetch(
+        _ selection: Selection,
+        repository: NoteRepository,
+        client: WebViewClient?,
+        refreshing: Bool
+    ) async throws -> [Note] {
+        if let client {
+            switch selection.channel {
+            case .following:
+                return try await client.followingFeed().notes
+            case .city:
+                return try await client.channelFeed(name: selection.city).notes
+            case .recommend:
+                if selection.topic != "推荐" {
+                    let notes = try await client.channelFeed(name: selection.topic).notes
+                    if !notes.isEmpty { return notes }
+                }
+            }
+        }
+
+        if refreshing, selection.topic == "推荐" {
+            let notes = try await repository.refreshFeed()
+            if !notes.isEmpty { return notes }
+        }
+        return try await repository.search(keyword: selection.topic, page: 1)
     }
 }

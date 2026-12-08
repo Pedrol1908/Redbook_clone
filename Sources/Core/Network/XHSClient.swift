@@ -14,6 +14,10 @@ struct XHSClient: XHSAPI {
         return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
     }
 
+    func refreshFeed() async throws -> NotePage {
+        try await searchNotes(keyword: "推荐", page: 1)
+    }
+
     func noteDetail(id: String) async throws -> NoteDetail {
         let data = try await get(.noteDetail(noteId: id))
         let envelope = APIEnvelope(json: try decode(data))

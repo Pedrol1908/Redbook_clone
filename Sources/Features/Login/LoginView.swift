@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// 登录页：默认原生手机号登录（JSC 签名 + URLSession）；官方页面只作为风控兜底。
 struct LoginView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
@@ -9,17 +8,21 @@ struct LoginView: View {
     @State private var model = LoginViewModel()
     @State private var nativeLogin = XHSNativeLogin(signer: SignatureFactory.native())
     @State private var pollTask: Task<Void, Never>?
+    @State private var phoneTask: Task<Void, Never>?
+    @State private var finishingWebLogin = false
 
     private var bridge: XHSWebBridge { environment.webBridge }
 
     var body: some View {
         ZStack {
-            // 隐藏 WebView 全程挂载：原生 HTTP 被风控拦下时，用它代提交同一个验证码，用户无感。
-            WebViewHost(bridge: bridge)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(model.step == .web ? 1 : 0.01)
-                .allowsHitTesting(model.step == .web)
-                .clipped()
+            if model.step != .phone, environment.kernel.kind != .fixture {
+                WebViewHost(bridge: bridge)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(model.step == .web ? 1 : 0.01)
+                    .allowsHitTesting(model.step == .web)
+                    .accessibilityHidden(model.step != .web)
+                    .clipped()
+            }
 
             switch model.step {
             case .phone:
@@ -30,15 +33,18 @@ struct LoginView: View {
                 webScreen
             }
         }
-        .onAppear { bridge.userFacingActive = true }
+        .onChange(of: model.step) { _, step in
+            bridge.userFacingActive = step != .phone
+            if step != .qr { pollTask?.cancel() }
+        }
         .onDisappear {
             bridge.userFacingActive = false
             pollTask?.cancel()
-            bridge.detach()
+            phoneTask?.cancel()
+            model.cancelCountdown()
         }
         .task {
             if environment.account?.isLoggedIn == true { dismiss() }
-            await prepareOfficialLogin()
         }
     }
 
@@ -56,6 +62,7 @@ struct LoginView: View {
                     TextField("请输入手机号", text: $model.phone)
                         .keyboardType(.numberPad)
                         .textContentType(.telephoneNumber)
+                        .disabled(model.isBusy)
                         .font(Theme.Typography.scaled(17, relativeTo: .body))
                 }
                 .padding(.vertical, 16)
@@ -65,16 +72,17 @@ struct LoginView: View {
                     TextField("请输入验证码", text: $model.code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
+                        .disabled(model.isBusy)
                         .font(Theme.Typography.scaled(17, relativeTo: .body))
                     Button {
-                        Task { await sendCode() }
+                        sendCode()
                     } label: {
                         Text(model.isSending ? "发送中…" : (model.countdown > 0 ? "\(model.countdown)s 后重发" : "获取验证码"))
                             .font(Theme.Typography.meta)
                             .foregroundStyle(model.canSendCode ? Theme.Color.accent : Theme.Color.secondaryText)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!model.canSendCode)
+                    .disabled(!model.canSendCode || environment.kernel.kind == .fixture)
                 }
                 .padding(.vertical, 16)
                 Divider()
@@ -91,7 +99,8 @@ struct LoginView: View {
 
             if model.needsManualWeb {
                 Button {
-                    Task { await finishVerification() }
+                    model.errorText = nil
+                    model.step = .web
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "hand.tap.fill")
@@ -118,7 +127,7 @@ struct LoginView: View {
             }
 
             Button {
-                Task { await submit() }
+                submit()
             } label: {
                 HStack(spacing: 6) {
                     if model.isLoggingIn {
@@ -133,11 +142,12 @@ struct LoginView: View {
                 .background(model.canLogin ? Theme.Color.accent : Color(.systemGray4), in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!model.canLogin)
+            .disabled(!model.canLogin || environment.kernel.kind == .fixture)
             .padding(.horizontal, 28)
             .padding(.top, 22)
 
             Button {
+                model.errorText = nil
                 model.step = .web
             } label: {
                 Text("用官方页面登录")
@@ -146,6 +156,7 @@ struct LoginView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 16)
+            .disabled(model.isBusy || environment.kernel.kind == .fixture)
 
             Text("登录即表示同意《用户协议》和《隐私政策》")
                 .font(Theme.Typography.meta)
@@ -243,17 +254,26 @@ struct LoginView: View {
                         .font(Theme.Typography.meta)
                     Button("完成") { Task { await finishFromWeb() } }
                         .font(Theme.Typography.meta)
+                        .disabled(finishingWebLogin)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(Color(.systemBackground))
 
-            // 上面是标题栏，下面是官方页面本体（WebViewHost 在 ZStack 底层，整页可点）
+            if let error = model.errorText {
+                Text(error)
+                    .font(Theme.Typography.meta)
+                    .foregroundStyle(.red)
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(.systemBackground))
+            }
             Spacer(minLength: 0)
         }
         .task {
-            // 切到官方页时自动把登录弹窗顶出来，用户只需要完成滑块/验证码
+            _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+            guard !Task.isCancelled else { return }
             _ = await bridge.openLoginModal()
         }
     }
@@ -273,6 +293,7 @@ struct LoginView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("切换到扫码登录")
+                .disabled(model.isBusy || environment.kernel.kind == .fixture)
             } else {
                 Button {
                     model.step = .phone
@@ -300,135 +321,43 @@ struct LoginView: View {
 
     // MARK: - 动作
 
-    /// 后台把官方登录弹窗准备好，并把手机号填进去（不点发送，短信只发一条）
-    private func prepareOfficialLogin() async {
-        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
-        _ = await bridge.openLoginModal()
-    }
-
-    /// 把网页会话的真实 cookie 灌进原生登录器：只带 a1/webId/b1 的请求会被 login/code 直接拒，
-    /// 浏览器真实请求还带 gid / websectiga / xsecappid / abRequestId 这些反爬字段。
-    private func seedNativeLogin() async {
-        var cookies = await bridge.cookieSnapshot()
-        let webNames = Set(cookies.map { $0.name })
-        let native = NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current())
-        cookies.append(contentsOf: native.filter { !webNames.contains($0.name) })
-        guard !cookies.isEmpty else { return }
-        // 网页带 a1 时先接管设备身份，保证签名用的 a1 与 cookie 里的 a1 是同一个
-        DeviceFingerprint.adopt(from: cookies)
-        nativeLogin.seed(cookies)
-    }
-
-    private func sendCode() async {
-        // 发短信不碰 WebView：cookieSnapshot 要等 WKWebView，卡住就变成「点了没反应」
-        nativeLogin.seed(NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current()))
-        model.isSending = true
-        model.errorText = nil
-        model.statusText = "正在发送验证码…"
-        // 官方弹窗的预填放在 catch 兜底时做，别拖慢短信发送
-        do {
-            let message = try await nativeLogin.sendCode(phone: model.phone, zone: model.zone)
-            model.isSending = false
-            model.statusText = message.isEmpty ? "验证码已发送" : message
-            model.startCountdown()
-            Haptics.success()
-        } catch {
-            model.isSending = false
-            model.statusText = ""
-            model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
-            Haptics.warning()
-        }
-    }
-
-    private func submit() async {
-        model.isLoggingIn = true
-        model.errorText = nil
-        model.statusText = "正在登录…"
-        model.needsManualWeb = false
-        do {
-            // 先看原生 user/me：已经登录过就别再走一遍验证码
-            if await environment.verifyLoggedIn() {
-                model.isLoggingIn = false
-                model.statusText = ""
-                await finish()
-                return
-            }
-            await seedNativeLogin()
-            let result = try await nativeLogin.login(phone: model.phone, code: model.code, zone: model.zone)
-            guard result.profileLoaded else {
-                throw APIError.business(code: -1, message: "服务端判定为游客会话，还没真正登录")
-            }
-            await environment.completeNativeLogin(result)
-            model.isLoggingIn = false
-            Haptics.success()
-            dismiss()
-        } catch {
-            // 原生 login/code 被风控拦（406）：用隐藏官方弹窗提交同一个验证码，用户无感
-            _ = await bridge.openLoginModal()
-            _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
-            // 验证码本身就错了：别再把同一个码交给网页消耗一次
-            if error.localizedDescription.contains("验证码") {
-                model.isLoggingIn = false
-                model.code = ""
-                model.countdown = 0
-                model.statusText = ""
-                model.errorText = "验证码错误或已过期，重新获取一个。\n\n" + error.localizedDescription
-                Haptics.warning()
-                return
-            }
-            let web = await bridge.submitSMSCode(model.code)
-            var ok = await environment.verifyLoggedIn()
-            if !ok, web.ok { model.statusText = web.message }
-            if !ok {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                ok = await environment.verifyLoggedIn()
-            }
-            if ok {
-                model.isLoggingIn = false
-                model.statusText = ""
+    private func sendCode() {
+        guard environment.kernel.kind != .fixture, let phone = model.beginSending() else { return }
+        phoneTask = Task {
+            defer { model.endSending() }
+            nativeLogin.seed(NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current()))
+            do {
+                _ = try await nativeLogin.sendCode(phone: phone, zone: model.zone)
+                guard !Task.isCancelled else { return }
+                model.sentCode(to: phone)
                 Haptics.success()
-                await finish()
-                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                model.reportPhoneError(error, sendingCode: true)
+                Haptics.warning()
             }
-            model.isLoggingIn = false
-            model.statusText = ""
-            model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
-            Haptics.warning()
-            model.errorText = "原生登录被拦住了。点下面「需要完成一次安全验证」补齐，或者左上角改用扫码登录。\n\n" + error.localizedDescription + "\n\n" + nativeLogin.lastTrace
-            model.needsManualWeb = true
         }
     }
 
-    /// 「完成安全验证」：先在隐藏弹窗里提交一次，确实需要滑块才把官方页面露出来
-    private func finishVerification() async {
-        guard !model.isLoggingIn else { return }
-        model.isLoggingIn = true
-        model.statusText = "正在完成验证…"
-        _ = await bridge.openLoginModal()
-        _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
-        _ = await bridge.submitSMSCode(model.code)
-        await waitForLogin()
-        if await environment.verifyLoggedIn() { return }
-        model.isLoggingIn = false
-        model.statusText = ""
-        model.step = .web
-    }
-
-    /// 官方页面兜底后轮询原生 user/me：guest=false 才算登录成功
-    private func waitForLogin() async {
-        model.isLoggingIn = true
-        for _ in 0..<40 {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if await environment.verifyLoggedIn() {
-                model.isLoggingIn = false
-                model.statusText = "登录成功"
-                await finish()
-                return
+    private func submit() {
+        guard environment.kernel.kind != .fixture, let request = model.beginLogin() else { return }
+        phoneTask = Task {
+            defer { model.endLogin() }
+            do {
+                let result = try await nativeLogin.login(phone: request.phone, code: request.code, zone: model.zone)
+                guard !Task.isCancelled else { return }
+                guard environment.completeNativeLogin(result) else {
+                    model.errorText = "服务未确认登录，请稍后重试。"
+                    return
+                }
+                Haptics.success()
+                dismiss()
+            } catch {
+                guard !Task.isCancelled else { return }
+                model.reportPhoneError(error, sendingCode: false)
+                Haptics.warning()
             }
-            model.statusText = "在官方页面完成登录（可能要滑块），成功后会自动返回…"
         }
-        model.isLoggingIn = false
-        model.errorText = "还没检测到登录成功。请在官方页面完成登录，然后点右上角「完成」。"
     }
 
     private func loadQRCode() async {
@@ -471,18 +400,24 @@ struct LoginView: View {
     }
 
     private func finish() async {
-        pollTask?.cancel()
-        Haptics.success()
-        guard await environment.verifyLoggedIn() else {
-            model.errorText = "还没检测到登录成功，请在官方页面完成登录后再点「完成」。"
+        guard await environment.completeLogin() else {
+            model.qrState = "账号会话未确认，请重新扫码或打开官方页面。"
             return
         }
-        await environment.completeLogin()
+        Haptics.success()
         dismiss()
     }
 
     private func finishFromWeb() async {
-        await environment.completeLogin()
+        guard !finishingWebLogin else { return }
+        finishingWebLogin = true
+        model.errorText = nil
+        defer { finishingWebLogin = false }
+        guard await environment.completeLogin() else {
+            model.errorText = "还没确认登录。请在官方页面完成登录后再点「完成」。"
+            return
+        }
+        Haptics.success()
         dismiss()
     }
 

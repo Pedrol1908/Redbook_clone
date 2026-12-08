@@ -54,11 +54,12 @@ struct NoteDetailView: View {
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $showLogin) { LoginView() }
-        .task {
+        .task(id: environment.dataSourceVersion) {
             environment.telemetry.track(
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
             )
             await model.load(note: note, repository: environment.repository)
+            guard !Task.isCancelled else { return }
             InteractionLog.shared.record(note, kind: .history)
             if let detail = model.detail {
                 model.syncLocalLog(note: note, detail: detail)
@@ -121,30 +122,32 @@ struct NoteDetailView: View {
                 }
             }
 
-            if let errorText = model.errorText {
+            if let failure = model.failure {
                 VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-                    Text(errorText)
+                    Text(failure.message)
                         .font(Theme.Typography.meta)
                         .foregroundStyle(Theme.Color.secondaryText)
 
-                    if environment.account?.isLoggedIn != true {
-                        // 官方网页版看正文要登录：直接给登录入口，别让人对着空页面猜
-                        Text("官方网页版看笔记正文需要登录。")
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
-                        Button("登录后查看") { showLogin = true }
-                            .buttonStyle(.borderedProminent)
-                    } else {
+                    HStack {
                         Button("重试") {
-                            Task { await model.reload(note: note, repository: environment.repository) }
+                            Task { await model.load(note: note, repository: environment.repository, retrying: true) }
                         }
                         .buttonStyle(.bordered)
+                        if failure.requiresLogin, environment.account?.isLoggedIn != true {
+                            Button("登录后查看") { showLogin = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
+            } else if model.isLoading, model.detail == nil {
+                ProgressView("正在加载帖子…")
+                    .padding(.horizontal, Theme.Spacing.m)
             }
 
-            commentsPreview
+            if model.detail != nil {
+                commentsPreview
+            }
 
             if !model.related.isEmpty {
                 relatedSection
@@ -247,7 +250,7 @@ struct NoteDetailView: View {
     private var commentsPreview: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             HStack {
-                Text("评论 \(model.detail?.commentCount ?? 0)")
+                Text(model.previewUnavailable ? "评论" : "评论 \(model.detail?.commentCount ?? 0)")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                 Spacer()
@@ -260,7 +263,7 @@ struct NoteDetailView: View {
             }
 
             if model.previewComments.isEmpty && !model.isLoading {
-                Text("还没有评论")
+                Text(model.previewUnavailable ? "暂时无法加载评论" : "还没有评论")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }

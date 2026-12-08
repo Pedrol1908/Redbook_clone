@@ -28,6 +28,11 @@ struct FeedView: View {
                             .scrollIndicators(.hidden)
                     }
                     channelBar
+                    if !model.notes.isEmpty, let failure = model.failure {
+                        Text(failure.message)
+                            .font(Theme.Typography.meta)
+                            .foregroundStyle(Theme.Color.secondaryText)
+                    }
                     content
                 }
                 .padding(.horizontal, Theme.Spacing.m)
@@ -55,32 +60,12 @@ struct FeedView: View {
                 }
             }
             .refreshable { await refresh() }
-            .task {
-                await model.load(repository: environment.repository)
-                await model.loadChannels(client: environment.kernel.kind == .web ? environment.webClient : nil)
-            }
-            .onChange(of: environment.dataSourceVersion) { _, _ in
-                Task { await model.load(repository: environment.repository, force: true) }
-            }
-            .onChange(of: model.channel) { _, newValue in
-                Task {
-                    switch newValue {
-                    case .following:
-                        if environment.kernel.kind == .web {
-                            await model.loadFollowing(client: environment.webClient)
-                        } else {
-                            await model.load(repository: environment.repository, force: true)
-                        }
-                    case .recommend:
-                        await model.load(repository: environment.repository, force: true)
-                    case .city:
-                        if environment.kernel.kind == .web {
-                            await model.loadCity(client: environment.webClient, cityName: cityName)
-                        } else {
-                            await model.load(repository: environment.repository, force: true)
-                        }
-                    }
-                }
+            .task(id: selection) {
+                let requested = selection
+                let client = feedClient
+                await model.load(requested, repository: environment.repository, client: client)
+                guard !Task.isCancelled else { return }
+                await model.loadChannels(client: client, sourceVersion: requested.sourceVersion)
             }
             .sheet(isPresented: $showSearch) { SearchView() }
             .sheet(isPresented: $showLogin) { LoginView() }
@@ -187,8 +172,9 @@ struct FeedView: View {
                 HStack(spacing: 18) {
                     ForEach(model.channels, id: \.self) { name in
                         Button {
+                            model.channel = .recommend
+                            model.selectedChannel = name
                             Haptics.selection()
-                            Task { await model.selectChannel(name, repository: environment.repository, client: environment.kernel.kind == .web ? environment.webClient : nil) }
                         } label: {
                             Text(name)
                                 .font(Theme.Typography.scaled(14, weight: name == model.selectedChannel ? .semibold : .regular, relativeTo: .subheadline))
@@ -217,49 +203,40 @@ struct FeedView: View {
 
     // MARK: - 内容
 
+    private var feedClient: WebViewClient? {
+        environment.kernel.kind == .web ? environment.webClient : nil
+    }
+
+    private var selection: FeedViewModel.Selection {
+        let channel: FeedChannel = environment.kernel.kind == .web ? model.channel : .recommend
+        return FeedViewModel.Selection(
+            channel: channel,
+            topic: channel == .recommend ? model.selectedChannel : "推荐",
+            city: channel == .city ? cityName : "",
+            sourceVersion: environment.dataSourceVersion
+        )
+    }
+
     private func refresh() async {
-        switch model.channel {
-        case .recommend:
-            await model.refresh(repository: environment.repository)
-        case .following:
-            if environment.kernel.kind == .web {
-                await model.loadFollowing(client: environment.webClient)
-            } else {
-                await model.refresh(repository: environment.repository)
-            }
-        case .city:
-            if environment.kernel.kind == .web {
-                await model.loadCity(client: environment.webClient, cityName: cityName)
-            } else {
-                await model.refresh(repository: environment.repository)
-            }
-        }
+        await model.load(selection, repository: environment.repository, client: feedClient, refreshing: true)
     }
 
     @ViewBuilder
     private var content: some View {
         if model.isLoading && model.notes.isEmpty {
             SkeletonFeed(columns: columns)
-        } else if let errorText = model.errorText, model.notes.isEmpty {
+        } else if let failure = model.failure, model.notes.isEmpty {
             VStack(spacing: Theme.Spacing.m) {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.system(size: 28))
                     .foregroundStyle(Theme.Color.secondaryText)
-                Text(errorText)
+                Text(failure.message)
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                     .multilineTextAlignment(.center)
-                if !XHSNativeClient.lastError.isEmpty, XHSNativeClient.lastError != errorText {
-                    Text(XHSNativeClient.lastError)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Theme.Color.tertiaryText)
-                        .multilineTextAlignment(.center)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 20)
-                }
                 Button("重试") { Task { await refresh() } }
                     .buttonStyle(.borderedProminent)
-                if environment.account?.isLoggedIn != true {
+                if failure.requiresLogin, environment.account?.isLoggedIn != true {
                     Button("登录小红书") { showLogin = true }
                         .buttonStyle(.bordered)
                 }

@@ -1,45 +1,75 @@
 import Foundation
 import Observation
 
+@MainActor
 @Observable
 final class NoteDetailViewModel {
     var detail: NoteDetail?
     var previewComments: [Comment] = []
     var isLoading = false
     var isWorking = false
-    var errorText: String?
+    private(set) var failure: BrowseFailure?
+    private(set) var previewUnavailable = false
     var toastText: String?
     var commentText = ""
     var related: [Note] = []
 
     private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var requestID = UUID()
+    @ObservationIgnored private var requestedNoteID: String?
+    @ObservationIgnored private var repositoryID: ObjectIdentifier?
+    @ObservationIgnored private var finishedPreview = false
 
-    func load(note: Note, repository: NoteRepository) async {
-        guard detail == nil else { return }
+    func load(note: Note, repository: NoteRepository, retrying: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        let source = ObjectIdentifier(repository)
+        let changed = repositoryID != source || requestedNoteID != note.id
+        if !changed {
+            if retrying, isLoading { return }
+            if !retrying, detail != nil, finishedPreview { return }
+        } else {
+            repositoryID = source
+            requestedNoteID = note.id
+            detail = nil
+            previewComments = []
+            related = []
+            previewUnavailable = false
+            finishedPreview = false
+        }
+
+        let id = UUID()
+        requestID = id
         isLoading = true
-        errorText = nil
+        failure = nil
+        defer {
+            if requestID == id { isLoading = false }
+        }
+
+        if detail == nil {
+            do {
+                let result = try await repository.detail(id: note.id)
+                guard requestID == id, !Task.isCancelled else { return }
+                detail = result
+            } catch {
+                guard requestID == id, !Task.isCancelled else { return }
+                failure = BrowseFailure(error, fallback: "暂时无法加载帖子详情，请重试。")
+                return
+            }
+        }
+
         do {
-            // 必须串行：detail 和 comments 都操作同一个隐藏 WebView，
-            // 并发时一个在整页加载、另一个在读页面，评论必然读空。
-            detail = try await repository.detail(id: note.id)
-            isLoading = false
-            if let page = try? await repository.comments(noteId: note.id, cursor: nil) {
-                previewComments = Array(page.comments.prefix(3))
-                if let count = detail?.commentCount, count == 0 {
-                    detail?.commentCount = page.comments.count
-                }
+            let page = try await repository.comments(noteId: note.id, cursor: nil)
+            guard requestID == id, !Task.isCancelled else { return }
+            previewComments = Array(page.comments.prefix(3))
+            previewUnavailable = false
+            if detail?.commentCount == 0 {
+                detail?.commentCount = page.comments.count
             }
         } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            guard requestID == id, !Task.isCancelled else { return }
+            previewUnavailable = true
         }
-        isLoading = false
-    }
-
-    /// 失败后重试：把 detail 清掉重新拉
-    func reload(note: Note, repository: NoteRepository) async {
-        detail = nil
-        previewComments = []
-        await load(note: note, repository: repository)
+        finishedPreview = true
     }
 
     func toggleLike(noteId: String, client: WebViewClient) async {
@@ -107,7 +137,9 @@ final class NoteDetailViewModel {
     func loadRelated(note: Note, detail: NoteDetail, client: WebViewClient) async {
         guard related.isEmpty else { return }
         guard let tag = detail.tags.first, !tag.isEmpty else { return }
+        let id = requestID
         let list = (try? await client.searchFiltered(keyword: tag, sort: "general", onlyVideo: false)) ?? []
+        guard requestID == id, !Task.isCancelled else { return }
         related = Array(list.filter { $0.id != note.id }.prefix(6))
     }
 

@@ -133,16 +133,17 @@ final class AppEnvironment {
 
     /// 读登录态与账号信息；reloadPage 时先把官方首页重新加载一遍。
     @MainActor
-    func refreshAccount(reloadPage: Bool = true) async {
+    @discardableResult
+    func refreshAccount(reloadPage: Bool = true) async -> Bool {
         if reloadPage {
             _ = await webBridge.loadPage("https://www.xiaohongshu.com/explore")
         }
         let raw = await webBridge.readAccountRaw()
-        guard let parsed = XHSAccount(bridgeJSON: raw) else { return }
+        guard !Task.isCancelled, let parsed = XHSAccount(bridgeJSON: raw) else { return false }
         guard parsed.isLoggedIn else {
             account = nil
             accountStore.clear()
-            return
+            return false
         }
         var merged = parsed
         // 关注 / 粉丝 / 简介在自己的主页状态里更全
@@ -151,10 +152,12 @@ final class AppEnvironment {
            let rich = XHSAccount(bridgeJSON: detailRaw) {
             merged = merged.merging(rich)
         }
+        guard !Task.isCancelled else { return false }
         account = merged
         accountStore.save(merged)
         await persistCurrentAccount(merged)
         isAddingAccount = false
+        return true
     }
 
     /// 用原生 user/me 判定登录态：guest=true 只是游客会话，homefeed 406 / search -104 都是它。
@@ -173,16 +176,12 @@ final class AppEnvironment {
     /// 登录完成后调用：把官方页面拿到的 cookie 落进钥匙串，再切回 native 内核。
     /// 登录页可以只是临时 WebView 验证层，数据与浏览仍然走原生内核。
     @MainActor
-    func completeLogin() async {
-        let cookies = await webBridge.cookieSnapshot()
-        DeviceFingerprint.adopt(from: cookies)
-        await webBridge.snapshotCookies()
-        // 游客会话不算登录：不落账号、不切内核，否则首页稳定 406
-        guard await verifyLoggedIn() else {
+    func completeLogin() async -> Bool {
+        guard !Task.isCancelled, await verifyLoggedIn() else {
             CrashReporter.mark("completeLogin: guest session, abort")
-            return
+            return false
         }
-        await refreshAccount(reloadPage: true)
+        guard !Task.isCancelled, await refreshAccount(reloadPage: true) else { return false }
         // 登录成功后切回原生内核。
         settings.useNativeAPI = true
         settings.useWebSource = false
@@ -190,21 +189,18 @@ final class AppEnvironment {
         isAddingAccount = false
         reloadDataSource()
         selectedTab = .feed
+        return true
     }
 
-    /// 原生手机号登录完成后调用：账号 + cookie 直接落钥匙串，内核切到 native。
+    /// 服务端确认账号后保存会话，并返回首页。
     @MainActor
-    func completeNativeLogin(_ result: NativeLoginResult) async {
-        // 先保 cookie：即使 user/me 没读到资料，也不该每次重开都要重新登录
-        if let id = result.account.userId.isEmpty ? nil : result.account.userId {
-            NativeSession.save(account: result.account, cookies: result.cookies)
-            accountStore.save(result.account)
-            account = result.account
-            currentAccountId = id
-        } else {
-            NativeSession.saveCookies(result.cookies, accountId: currentAccountId ?? "pending-session")
-            if let existing = AccountVault.current() { currentAccountId = existing }
-        }
+    func completeNativeLogin(_ result: NativeLoginResult) -> Bool {
+        let confirmedAccount = result.account
+        guard result.profileLoaded, confirmedAccount.isLoggedIn, !confirmedAccount.userId.isEmpty else { return false }
+        NativeSession.save(account: confirmedAccount, cookies: result.cookies)
+        accountStore.save(confirmedAccount)
+        account = confirmedAccount
+        currentAccountId = confirmedAccount.userId
         DeviceFingerprint.adopt(from: result.cookies)
         savedAccounts = AccountVault.list()
         settings.useNativeAPI = true
@@ -213,6 +209,7 @@ final class AppEnvironment {
         isAddingAccount = false
         reloadDataSource()
         selectedTab = .feed
+        return true
     }
 
     // MARK: - 多账号
