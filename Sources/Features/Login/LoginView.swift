@@ -311,14 +311,17 @@ struct LoginView: View {
         model.errorText = nil
         model.statusText = "正在登录…"
         do {
-            // 上一版可能已经在隐藏网页里登录成功了，先看一眼，别让用户白等一次 406
-            if await bridge.checkLoggedIn() {
+            // 先看原生 user/me：已经登录过就别再走一遍验证码
+            if await environment.verifyLoggedIn() {
                 model.isLoggingIn = false
                 model.statusText = ""
                 await finish()
                 return
             }
             let result = try await nativeLogin.login(phone: model.phone, code: model.code, zone: model.zone)
+            guard result.profileLoaded else {
+                throw APIError.business(code: -1, message: "服务端判定为游客会话，还没真正登录")
+            }
             await environment.completeNativeLogin(result)
             model.isLoggingIn = false
             Haptics.success()
@@ -328,8 +331,12 @@ struct LoginView: View {
             _ = await bridge.openLoginModal()
             _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
             let web = await bridge.submitSMSCode(model.code)
-            var ok = web.ok
-            if !ok { ok = await bridge.checkLoggedIn() }
+            var ok = await environment.verifyLoggedIn()
+            if !ok, web.ok { model.statusText = web.message }
+            if !ok {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                ok = await environment.verifyLoggedIn()
+            }
             if ok {
                 model.isLoggingIn = false
                 model.statusText = ""
@@ -341,9 +348,28 @@ struct LoginView: View {
             model.statusText = ""
             model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
+            model.step = .web
+            await waitForLogin()
             // 官方弹窗也过不去（多半要滑块）：才把网页露出来让用户手动完成
             model.step = .web
         }
+    }
+
+    /// 官方页面兜底后轮询原生 user/me：guest=false 才算登录成功
+    private func waitForLogin() async {
+        model.isLoggingIn = true
+        for _ in 0..<40 {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if await environment.verifyLoggedIn() {
+                model.isLoggingIn = false
+                model.statusText = "登录成功"
+                await finish()
+                return
+            }
+            model.statusText = "在官方页面完成登录（可能要滑块），成功后会自动返回…"
+        }
+        model.isLoggingIn = false
+        model.errorText = "还没检测到登录成功。请在官方页面完成登录，然后点右上角「完成」。"
     }
 
     private func loadQRCode() async {
@@ -370,7 +396,7 @@ struct LoginView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if Task.isCancelled { return }
-                if await bridge.checkLoggedIn() {
+                if await environment.verifyLoggedIn() {
                     model.qrState = "已确认，正在登录…"
                     await finish()
                     return
@@ -382,6 +408,10 @@ struct LoginView: View {
     private func finish() async {
         pollTask?.cancel()
         Haptics.success()
+        guard await environment.verifyLoggedIn() else {
+            model.errorText = "还没检测到登录成功，请在官方页面完成登录后再点「完成」。"
+            return
+        }
         await environment.completeLogin()
         dismiss()
     }

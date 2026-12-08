@@ -116,6 +116,12 @@ final class AppEnvironment {
         } else {
             await kernel.start()
             account = await kernel.loadAccount()
+            // 旧版本可能把游客会话存成了账号：启动时用 user/me 复核，guest 就清掉
+            if account != nil, await verifyLoggedIn() == false {
+                await kernel.logout()
+                account = nil
+                CrashReporter.mark("bootstrap: guest session cleared")
+            }
         }
         CrashReporter.mark("bootstrap done kernel=\(kernel.kind.rawValue) loggedIn=\(account?.isLoggedIn ?? false)")
         LaunchGuard.finish()
@@ -164,6 +170,19 @@ final class AppEnvironment {
         isAddingAccount = false
     }
 
+    /// 用原生 user/me 判定登录态：guest=true 只是游客会话，homefeed 406 / search -104 都是它。
+    /// 不信任页面状态，也不信任「有 web_session 就算登录」——以服务端 guest 标记为准。
+    @MainActor
+    func verifyLoggedIn() async -> Bool {
+        var cookies = NativeSession.cookies(for: currentAccountId ?? AccountVault.current())
+        let web = await webBridge.cookieSnapshot()
+        let names = Set(cookies.map { $0.name })
+        cookies.append(contentsOf: web.filter { !names.contains($0.name) })
+        let login = XHSNativeLogin(signer: SignatureFactory.native())
+        login.seed(cookies)
+        return await login.isLoggedIn()
+    }
+
     /// 登录完成后调用：把官方页面拿到的 cookie 落进钥匙串，再切回 native 内核。
     /// 登录页可以只是临时 WebView 验证层，数据与浏览仍然走原生内核。
     @MainActor
@@ -171,6 +190,11 @@ final class AppEnvironment {
         let cookies = await webBridge.cookieSnapshot()
         DeviceFingerprint.adopt(from: cookies)
         await webBridge.snapshotCookies()
+        // 游客会话不算登录：不落账号、不切内核，否则首页稳定 406
+        guard await verifyLoggedIn() else {
+            CrashReporter.mark("completeLogin: guest session, abort")
+            return
+        }
         await refreshAccount(reloadPage: true)
         // 登录成功后切回原生内核。
         settings.useNativeAPI = true

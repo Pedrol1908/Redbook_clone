@@ -117,6 +117,9 @@ final class XHSNativeLogin {
     func currentUser() async throws -> XHSAccount {
         let (json, _) = try await send(path: "/api/sns/web/v2/user/me", method: "GET")
         guard success(json) else { throw loginError(json, fallback: "读取账号资料失败") }
+        if (json.first("data") ?? json).first("guest")?.boolValue == true {
+            throw APIError.business(code: -1, message: "当前是游客会话，还没有真正登录")
+        }
         guard let account = XHSAccount(nativeJSON: json) else {
             throw APIError.decoding("user/me 响应缺少用户字段")
         }
@@ -131,6 +134,21 @@ final class XHSNativeLogin {
             merged.append(cookie)
         }
         return merged
+    }
+
+    /// 把已有会话 cookie 灌进 jar：校验登录态、续登录都要带上网页会话
+    func seed(_ cookies: [HTTPCookie]) {
+        for cookie in cookies { jar[cookie.name] = cookie }
+    }
+
+    /// 会话是否真的登录了：只有 user/me 返回 guest=false 才算
+    func isLoggedIn() async -> Bool {
+        do {
+            _ = try await currentUser()
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// 把 cookie 写进 AccountVault：有 userId 用 userId，没有就用 web_session 派生临时 id

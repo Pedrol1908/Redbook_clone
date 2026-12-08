@@ -176,7 +176,8 @@ extension XHSWebBridge {
         const user = s.user || {};
         const info = (user.userInfo && user.userInfo.value) || user.userInfo || {};
         const flag = (user.loggedIn && user.loggedIn.value) ?? user.loggedIn;
-        const loggedIn = !!(info.nickname || info.userId) || !!flag;
+        const guest = (user.guest && user.guest.value) ?? user.guest;
+        const loggedIn = !guest && (!!(info.nickname || info.userId) || !!flag);
         return JSON.stringify({ loggedIn: loggedIn });
         """)
         return raw.contains("\"loggedIn\":true")

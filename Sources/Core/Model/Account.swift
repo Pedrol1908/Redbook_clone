@@ -106,7 +106,8 @@ extension XHSAccount {
 
         isFollowed = followedFlag()
         let flag = (obj["loggedIn"] as? Bool) ?? false
-        isLoggedIn = flag || !nickname.isEmpty || !userId.isEmpty
+        let guest = (obj["guest"] as? Bool) ?? false
+        isLoggedIn = !guest && (flag || !nickname.isEmpty)
         updatedAt = Date()
     }
 
@@ -150,7 +151,9 @@ extension XHSAccount {
         fans = number("fans", "fans_count", "follower_count", "followers")
         interaction = number("interaction", "interaction_count", "like_and_collect", "likes_and_collects")
         isFollowed = false
-        isLoggedIn = !userId.isEmpty || !nickname.isEmpty
+        // 游客会话也会返回 user_id，必须靠 guest 标记排除，否则会把游客当成已登录
+        let guest = data.first("guest")?.boolValue ?? false
+        isLoggedIn = !guest && !userId.isEmpty
         updatedAt = Date()
     }
 }
