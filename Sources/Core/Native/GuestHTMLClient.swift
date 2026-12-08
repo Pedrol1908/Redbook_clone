@@ -176,7 +176,43 @@ final class HybridBrowseAPI: XHSAPI {
     }
 
     func refreshFeed() async throws -> NotePage {
-        try await client().refreshFeed()
+        switch access() {
+        case .guest:
+            return try await publicFeed()
+        case .sessionUnavailable:
+            return try await publicPreview()
+        case .account:
+            do {
+                return try await accountClient.refreshFeed()
+            } catch let error as APIError {
+                guard let code = error.responseCode, [401, 403, 406, -104].contains(code) else {
+                    throw error
+                }
+                return try await publicPreview()
+            }
+        }
+    }
+
+    private func publicPreview() async throws -> NotePage {
+        try Task.checkCancellation()
+        do {
+            let page = try await publicFeed()
+            guard !page.notes.isEmpty else { throw APIError.publicRecommendationUnavailable }
+            return page
+        } catch {
+            try Task.checkCancellation()
+            throw APIError.publicRecommendationUnavailable
+        }
+    }
+
+    private func publicFeed() async throws -> NotePage {
+        let page = try await guestClient.refreshFeed()
+        let notes = page.notes.map { entry in
+            var note = entry
+            note.isFromPublicFeed = true
+            return note
+        }
+        return NotePage(notes: notes, page: page.page, hasMore: false)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {

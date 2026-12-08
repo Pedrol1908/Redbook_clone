@@ -13,6 +13,7 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
     var aspectRatio: Double
     var likeCount: Int
     var isVideo: Bool
+    var isFromPublicFeed: Bool?
     var savedAt: Date
 
     init(note: Note, savedAt: Date = Date()) {
@@ -25,6 +26,7 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
         aspectRatio = Double(note.aspectRatio)
         likeCount = note.likeCount
         isVideo = note.isVideo
+        isFromPublicFeed = note.isFromPublicFeed ? true : nil
         self.savedAt = savedAt
     }
 
@@ -38,7 +40,8 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
             aspectRatio: CGFloat(aspectRatio),
             likeCount: likeCount,
             isVideo: isVideo,
-            authorId: authorId
+            authorId: authorId,
+            isFromPublicFeed: isFromPublicFeed == true
         )
     }
 }

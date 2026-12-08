@@ -39,6 +39,13 @@ struct SearchView: View {
                             Button("登录小红书") { showLogin = true }
                                 .buttonStyle(.bordered)
                         }
+                        if model.searchUnavailable, let url = URL.xhsOfficialSearch(keyword: model.keyword) {
+                            HStack {
+                                Button("重试站内搜索") { Task { await submit() } }
+                                Link("在小红书搜索", destination: url)
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
 
                     if model.isSearching && !hasResults {

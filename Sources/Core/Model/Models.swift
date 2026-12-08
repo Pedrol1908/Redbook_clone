@@ -16,6 +16,7 @@ struct Note: Identifiable, Hashable {
     /// 地点标签（官方卡片左下角那个「📍全球数贸中心 961m」）
     var poiName: String = ""
     var poiDistance: String = ""
+    var isFromPublicFeed = false
 }
 
 struct NoteDetail: Identifiable {

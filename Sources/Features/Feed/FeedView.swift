@@ -27,7 +27,20 @@ struct FeedView: View {
                         ScrollView(.horizontal) { channelSegments }
                             .scrollIndicators(.hidden)
                     }
-                    channelBar
+                    if model.notes.first?.isFromPublicFeed == true {
+                        HStack {
+                            Text(environment.account?.isLoggedIn == true ? "账号推荐暂不可用 · 公开推荐" : "公开推荐")
+                                .foregroundStyle(Theme.Color.secondaryText)
+                            Spacer()
+                            if environment.account?.isLoggedIn == true {
+                                Button("重试账号推荐") { Task { await refresh() } }
+                                    .disabled(model.isLoading)
+                            }
+                        }
+                        .font(Theme.Typography.meta)
+                    } else {
+                        channelBar
+                    }
                     if !model.notes.isEmpty, let failure = model.failure {
                         Text(failure.message)
                             .font(Theme.Typography.meta)
@@ -304,7 +317,7 @@ struct FeedView: View {
             } else if model.hasMore {
                 Button("加载更多") { requestNextPage() }
             } else {
-                Text("当前推荐已加载完")
+                Text(model.notes.first?.isFromPublicFeed == true ? "公开推荐仅提供首屏" : "当前推荐已加载完")
             }
         }
         .font(Theme.Typography.meta)

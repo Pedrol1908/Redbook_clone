@@ -59,6 +59,7 @@ final class SearchViewModel {
     var isSearching = false
     var errorText: String?
     private(set) var requiresLogin = false
+    private(set) var searchUnavailable = false
     @ObservationIgnored private var requestID = UUID()
     var suggestions: [String] = []
 
@@ -91,8 +92,10 @@ final class SearchViewModel {
         topics = []
         errorText = nil
         requiresLogin = false
+        searchUnavailable = false
         guard requestedScope == .notes || client != nil else {
             isSearching = false
+            searchUnavailable = true
             errorText = "当前数据源支持笔记搜索。"
             return
         }
@@ -132,13 +135,21 @@ final class SearchViewModel {
             }
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
-            let failure = BrowseFailure(error, fallback: "暂时无法搜索，请重试。")
+            let failure = BrowseFailure(error, fallback: "站内搜索暂不可用。")
             requiresLogin = failure.requiresLogin
-            switch (error as? APIError)?.responseCode {
-            case 403, 406, -104:
-                errorText = "小红书暂未允许当前浏览会话执行搜索。"
-            default:
-                errorText = failure.message
+            searchUnavailable = true
+            let apiError = error as? APIError
+            if case .decoding? = apiError {
+                errorText = "搜索返回的数据暂时无法读取。"
+            } else {
+                switch apiError?.responseCode {
+                case 403, 406, -104:
+                    errorText = "小红书暂未允许当前浏览会话执行搜索。"
+                case let code? where code != 401 && code != 429:
+                    errorText = "搜索服务返回错误（\(code)）。"
+                default:
+                    errorText = failure.message
+                }
             }
         }
     }

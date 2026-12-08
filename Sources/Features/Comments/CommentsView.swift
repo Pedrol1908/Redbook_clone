@@ -2,10 +2,15 @@ import SwiftUI
 
 struct CommentsView: View {
     let noteId: String
+    var isFromPublicFeed = false
 
     @Environment(AppEnvironment.self) private var environment
     @State private var model = CommentsViewModel()
     @Environment(\.dismiss) private var dismiss
+
+    private var repository: NoteRepository {
+        environment.noteRepository(isFromPublicFeed: isFromPublicFeed)
+    }
 
     var body: some View {
         NavigationStack {
@@ -70,7 +75,7 @@ struct CommentsView: View {
                     .listRowSeparator(.hidden)
                     .onAppear {
                         if comment.id == model.comments.last?.id {
-                            Task { await model.loadMore(noteId: noteId, repository: environment.repository) }
+                            Task { await model.loadMore(noteId: noteId, repository: repository) }
                         }
                     }
                 }
@@ -101,10 +106,10 @@ struct CommentsView: View {
                 }
             }
             .task {
-                await model.loadFirst(noteId: noteId, repository: environment.repository)
+                await model.loadFirst(noteId: noteId, repository: repository)
             }
             .refreshable {
-                await model.loadFirst(noteId: noteId, repository: environment.repository)
+                await model.loadFirst(noteId: noteId, repository: repository)
             }
         }
     }

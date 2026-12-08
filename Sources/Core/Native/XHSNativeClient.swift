@@ -77,10 +77,7 @@ final class XHSNativeClient: XHSAPI {
         guard let items = data.first("items", "feeds", "notes")?.arrayValue else {
             throw APIError.decoding("笔记列表缺失")
         }
-        let notes = items.compactMap { item -> Note? in
-            let card = item.first("note_card", "noteCard") ?? item
-            return Note(json: card)
-        }
+        let notes = items.compactMap(Self.decodeNote)
         if !items.isEmpty, notes.isEmpty {
             throw APIError.decoding("笔记列表格式无法读取")
         }
@@ -94,6 +91,11 @@ final class XHSNativeClient: XHSAPI {
         }
         let hasMore = data.first("has_more", "hasMore")?.boolValue ?? !notes.isEmpty
         return NotePage(notes: notes, page: page, hasMore: hasMore && !notes.isEmpty)
+    }
+
+    static func decodeNote(_ item: JSONValue) -> Note? {
+        let card = item.first("note_card", "noteCard")
+        return card.flatMap(Note.init(json:)) ?? Note(json: item)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {

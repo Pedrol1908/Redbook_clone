@@ -9,6 +9,7 @@ enum APIError: LocalizedError {
     case missingToken
     case signInRequired
     case accountSessionUnavailable
+    case publicRecommendationUnavailable
 
     var responseCode: Int? {
         switch self {
@@ -27,6 +28,7 @@ enum APIError: LocalizedError {
         case .missingToken: return "未配置中转服务地址或令牌"
         case .signInRequired: return "请登录后继续。"
         case .accountSessionUnavailable: return "当前账号的浏览会话不可用，请重新登录。"
+        case .publicRecommendationUnavailable: return "账号推荐暂不可用，公开推荐也加载失败。"
         }
     }
 }
@@ -64,6 +66,8 @@ struct BrowseFailure {
                 message = "连接失败，请检查网络后重试。"
             case .missingToken?:
                 message = "当前数据源还未配置。"
+            case .publicRecommendationUnavailable?:
+                message = "账号推荐暂不可用，公开推荐也加载失败。"
             default:
                 message = error is URLError ? "连接失败，请检查网络后重试。" : fallback
             }

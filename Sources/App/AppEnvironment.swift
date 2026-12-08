@@ -34,6 +34,12 @@ final class AppEnvironment {
     var safeMode: Bool = false
 
     private let accountStore: AccountStore
+    @ObservationIgnored private lazy var publicBrowseRepository = NoteRepository(api: GuestHTMLClient())
+
+    func noteRepository(isFromPublicFeed: Bool) -> NoteRepository {
+        if isFromPublicFeed, kernel.kind == .native { return publicBrowseRepository }
+        return repository
+    }
 
     init(settings: AppSettings, accountStore: AccountStore = AccountStore(), safeMode: Bool = false) {
         self.settings = settings

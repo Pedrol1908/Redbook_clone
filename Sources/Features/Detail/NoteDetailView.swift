@@ -8,6 +8,10 @@ struct NoteDetailView: View {
     @State private var showComments = false
     @State private var showLogin = false
 
+    private var repository: NoteRepository {
+        environment.noteRepository(isFromPublicFeed: note.isFromPublicFeed)
+    }
+
     private var officialURL: URL? {
         var string = "https://www.xiaohongshu.com/explore/\(note.id)"
         if let token = NoteTokenStore.shared.token(for: note.id), !token.isEmpty {
@@ -50,7 +54,7 @@ struct NoteDetailView: View {
             }
         }
         .sheet(isPresented: $showComments) {
-            CommentsView(noteId: note.id)
+            CommentsView(noteId: note.id, isFromPublicFeed: note.isFromPublicFeed)
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $showLogin) { LoginView() }
@@ -58,7 +62,7 @@ struct NoteDetailView: View {
             environment.telemetry.track(
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
             )
-            await model.load(note: note, repository: environment.repository)
+            await model.load(note: note, repository: repository)
             guard !Task.isCancelled else { return }
             InteractionLog.shared.record(note, kind: .history)
             if let detail = model.detail {
@@ -130,10 +134,13 @@ struct NoteDetailView: View {
 
                     HStack {
                         Button("重试") {
-                            Task { await model.load(note: note, repository: environment.repository, retrying: true) }
+                            Task { await model.load(note: note, repository: repository, retrying: true) }
                         }
                         .buttonStyle(.bordered)
-                        if failure.requiresLogin, environment.account?.isLoggedIn != true {
+                        if note.isFromPublicFeed {
+                            Link("在小红书打开", destination: shareURL)
+                                .buttonStyle(.bordered)
+                        } else if failure.requiresLogin, environment.account?.isLoggedIn != true {
                             Button("登录后查看") { showLogin = true }
                                 .buttonStyle(.borderedProminent)
                         }
@@ -290,7 +297,7 @@ struct NoteDetailView: View {
                         Task {
                             await model.sendComment(
                                 note: note,
-                                repository: environment.repository,
+                                repository: repository,
                                 client: environment.webClient
                             )
                         }

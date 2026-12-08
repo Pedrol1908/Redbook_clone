@@ -245,6 +245,70 @@ final class BrowseAndLoginTests: XCTestCase {
         XCTAssertFalse(model.isLoadingMore)
     }
 
+    @MainActor
+    func testAccountFeedDenialUsesLabeledPublicPreviewWithoutPaging() async throws {
+        var accountAccepted = true
+        var publicCalls = 0
+        let account = BrowseTestAPI(search: { _, _ in
+            if !accountAccepted { throw APIError.http(406) }
+            return NotePage(notes: [Self.note("account")], page: 1, hasMore: true)
+        })
+        let guest = BrowseTestAPI(search: { _, _ in
+            publicCalls += 1
+            return NotePage(notes: [Self.note("public")], page: 1, hasMore: true)
+        })
+        let api = HybridBrowseAPI(accountClient: account, guestClient: guest, access: { .account })
+        let personalized = try await api.refreshFeed()
+        XCTAssertEqual(personalized.notes.map(\.id), ["account"])
+        XCTAssertTrue(personalized.hasMore)
+        XCTAssertEqual(publicCalls, 0)
+
+        accountAccepted = false
+        let page = try await api.refreshFeed()
+
+        XCTAssertEqual(page.notes.map(\.id), ["public"])
+        XCTAssertTrue(page.notes.allSatisfy(\.isFromPublicFeed))
+        XCTAssertFalse(page.hasMore)
+        XCTAssertEqual(publicCalls, 1)
+        let entry = InteractionEntry(note: try XCTUnwrap(page.notes.first))
+        let encoded = try JSONEncoder().encode(entry)
+        XCTAssertTrue(try JSONDecoder().decode(InteractionEntry.self, from: encoded).asNote.isFromPublicFeed)
+        var olderEntry = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        olderEntry.removeValue(forKey: "isFromPublicFeed")
+        let legacyData = try JSONSerialization.data(withJSONObject: olderEntry)
+        XCTAssertFalse(try JSONDecoder().decode(InteractionEntry.self, from: legacyData).asNote.isFromPublicFeed)
+    }
+
+    func testNativeSearchCardCanKeepTheIDFromItsWrapper() throws {
+        let json = """
+        {
+          "id": "wrapped-note",
+          "note_card": {
+            "display_title": "包在卡片里的笔记",
+            "user": { "nickname": "样例作者" }
+          }
+        }
+        """
+        let entry = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        let note = try XCTUnwrap(XHSNativeClient.decodeNote(entry))
+
+        XCTAssertEqual(note.id, "wrapped-note")
+        XCTAssertEqual(note.title, "包在卡片里的笔记")
+    }
+
+    func testOfficialSearchLinkPreservesTheKeyword() throws {
+        let keyword = "设计 + 摄影 & iOS"
+        let url = try XCTUnwrap(URL.xhsOfficialSearch(keyword: keyword))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+
+        XCTAssertEqual(components.scheme, "https")
+        XCTAssertEqual(components.host, "www.xiaohongshu.com")
+        XCTAssertEqual(components.path, "/search_result")
+        XCTAssertEqual(components.queryItems, [URLQueryItem(name: "keyword", value: keyword)])
+        XCTAssertTrue(url.absoluteString.contains("%2B"))
+        XCTAssertNil(URL.xhsOfficialSearch(keyword: "  "))
+    }
+
     private static func selection(_ topic: String) -> FeedViewModel.Selection {
         FeedViewModel.Selection(channel: .recommend, topic: topic, city: "", sourceVersion: 0)
     }
