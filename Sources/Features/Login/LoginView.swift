@@ -292,7 +292,7 @@ struct LoginView: View {
         } catch {
             model.isSending = false
             model.statusText = ""
-            model.errorText = error.localizedDescription
+            model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
         }
     }
@@ -310,7 +310,7 @@ struct LoginView: View {
         } catch {
             model.isLoggingIn = false
             model.statusText = ""
-            model.errorText = error.localizedDescription
+            model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
         }
     }

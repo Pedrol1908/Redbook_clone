@@ -14,25 +14,26 @@ struct NativeLoginResult {
 /// 小红书 Web 登录链路的原生实现：
 /// send_code → check_code → login/code（X25519 公钥）→ activate → user/me。
 /// 全程 URLSession + JSC 签名，不创建 WKWebView。
+///
+/// Cookie 策略：URLSession 的系统 cookie 管理全部关掉，由本类手工维护 cookie jar 并手写 Cookie 头。
+/// 之前用 httpShouldSetCookies=true 时，系统会用空 storage 覆盖手写头，请求里没有 a1，服务端稳定 406。
 final class XHSNativeLogin {
     private let baseURL: URL
     private let signer: XHSSigner
     private let session: URLSession
-    private let cookieStorage: HTTPCookieStorage
-    /// 最近一次请求的原始响应，供诊断使用
+    /// 手工 cookie jar（登录过程中的会话 cookie）
+    private var jar: [String: HTTPCookie] = [:]
+    /// 最近一次请求的完整轨迹，登录失败时直接显示给用户
     private(set) var lastTrace: String = ""
 
     init(baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!, signer: XHSSigner) {
         self.baseURL = baseURL
         self.signer = signer
-        let storage = HTTPCookieStorage()
-        self.cookieStorage = storage
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
-        // 交给系统解析 Set-Cookie：多个 Set-Cookie 合并成一行时手写解析会丢 cookie
-        config.httpShouldSetCookies = true
-        config.httpCookieAcceptPolicy = .always
-        config.httpCookieStorage = storage
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.httpCookieStorage = nil
         self.session = URLSession(configuration: config)
     }
 
@@ -83,23 +84,20 @@ final class XHSNativeLogin {
         let backendSession = data.first("session", "web_session", "webSession")?.stringValue ?? ""
         let ssk = data.first("ssk")?.stringValue ?? ""
         if let webSession = makeCookie(name: "web_session", value: backendSession) {
-            merge([webSession])
+            put(webSession)
         }
         // 先落一次 cookie：后面 activate / user/me 失败也不至于每次都要重登
         persistCookies()
 
-        // activate 失败不阻断：部分账号本来就不需要
         _ = try? await activate()
 
         var profileLoaded = false
-        var account: XHSAccount
+        var account = XHSAccount()
         do {
             account = try await currentUser()
             profileLoaded = account.isLoggedIn
         } catch {
             lastTrace += "\nuser/me 失败：\(error.localizedDescription)"
-            account = XHSAccount()
-            account.isLoggedIn = false
         }
 
         return NativeLoginResult(
@@ -125,23 +123,11 @@ final class XHSNativeLogin {
         return account
     }
 
-    /// 把设备身份与已保存会话写进 storage，让 URLSession 自己拼 Cookie 头。
-    private func seedCookies() {
-        for cookie in DeviceFingerprint.cookies {
-            cookieStorage.setCookie(cookie)
-        }
-        if let id = AccountVault.current() {
-            for cookie in AccountVault.cookies(for: id) {
-                cookieStorage.setCookie(cookie)
-            }
-        }
-    }
-
-    /// 当前会话里的全部 cookie（系统 storage + 手工合并的）
+    /// 当前会话里的全部 cookie（jar + 设备身份）
     func allCookies() -> [HTTPCookie] {
-        var merged = cookieStorage.cookies ?? []
-        let names = Set(merged.map { "\($0.domain)|\($0.name)" })
-        for cookie in DeviceFingerprint.cookies where !names.contains("\(cookie.domain)|\(cookie.name)") {
+        var merged = Array(jar.values)
+        let names = Set(merged.map { $0.name })
+        for cookie in DeviceFingerprint.cookies where !names.contains(cookie.name) {
             merged.append(cookie)
         }
         return merged
@@ -197,18 +183,32 @@ final class XHSNativeLogin {
         for (key, value) in signed {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        // Cookie 全部交给 HTTPCookieStorage：httpShouldSetCookies=true 时手写 Cookie 头会被系统覆盖，
-        // 结果就是请求里没有 a1，服务端直接 406。
-        seedCookies()
+
+        // 手写 Cookie 头（系统 cookie 管理已关，不会被覆盖）
+        let requestCookies = allCookies()
+        let cookieHeader = NativeSession.cookieHeader(requestCookies)
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
 
         let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
-        lastTrace = "\(method) \(signedPath)\nstatus=\(status)\nheaders=\(signed.keys.sorted().joined(separator: ","))\nbody=\(String(text.prefix(400)))"
+        mergeResponseCookies(http, url: url)
+
+        let hasA1 = requestCookies.contains { $0.name == "a1" }
+        let cookieNames = requestCookies.map { $0.name }.sorted().joined(separator: ",")
+        lastTrace = """
+        \(method) \(signedPath)
+        status=\(status)
+        signed=\(signed.keys.sorted().joined(separator: ","))
+        cookie=\(cookieNames)
+        a1=\(hasA1 ? "yes" : "NO")
+        body=\(String(text.prefix(300)))
+        """
 
         if status >= 400 {
-            // 406/461 等风控响应体必须带出来，否则永远只能看到状态码
             let detail = text.isEmpty ? "空响应" : String(text.prefix(300))
             throw APIError.business(code: status, message: "HTTP \(status)：\(detail)")
         }
@@ -217,6 +217,92 @@ final class XHSNativeLogin {
         }
         return (json, allCookies())
     }
+
+    /// 手工解析 Set-Cookie。多个 Set-Cookie 在 allHeaderFields 里会被合并，这里按 "路径;" 边界拆。
+    private func mergeResponseCookies(_ response: HTTPURLResponse?, url: URL) {
+        guard let response else { return }
+        var raw: [String] = []
+        for (key, value) in response.allHeaderFields {
+            guard let k = key as? String, k.lowercased() == "set-cookie", let v = value as? String else { continue }
+            raw.append(v)
+        }
+        for chunk in raw {
+            for part in Self.splitSetCookie(chunk) {
+                if let cookie = HTTPCookie(properties: Self.parseSetCookie(part, url: url)) {
+                    put(cookie)
+                }
+            }
+        }
+    }
+
+    /// 把 "a=1; Path=/, b=2; Path=/" 拆成两条
+    private static func splitSetCookie(_ raw: String) -> [String] {
+        // 以 ", 名字=" 作为切分点，避免切开 Expires 里的 "Wed, 09 Jun..."
+        var parts: [String] = []
+        var current = ""
+        let chars = Array(raw)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "," , i + 1 < chars.count, chars[i + 1] == " " {
+                // 向后找是否形如 "name="
+                var j = i + 2
+                var name = ""
+                while j < chars.count, chars[j] != "=", chars[j] != ";", chars[j] != ",", name.count < 40 {
+                    name.append(chars[j]); j += 1
+                }
+                if j < chars.count, chars[j] == "=", !name.isEmpty, !name.contains(" ") {
+                    parts.append(current)
+                    current = ""
+                    i += 2
+                    continue
+                }
+            }
+            current.append(c)
+            i += 1
+        }
+        if !current.isEmpty { parts.append(current) }
+        return parts
+    }
+
+    private static func parseSetCookie(_ part: String, url: URL) -> [HTTPCookiePropertyKey: Any] {
+        var properties: [HTTPCookiePropertyKey: Any] = [:]
+        let segments = part.split(separator: ";")
+        for (index, segment) in segments.enumerated() {
+            let trimmed = segment.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            if index == 0 {
+                if let eq = trimmed.firstIndex(of: "=") {
+                    properties[.name] = String(trimmed[trimmed.startIndex..<eq])
+                    properties[.value] = String(trimmed[trimmed.index(after: eq)...])
+                }
+                continue
+            }
+            let pair = trimmed.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            let key = pair[0].lowercased()
+            let value = pair.count > 1 ? pair[1] : ""
+            switch key {
+            case "path": properties[.path] = value
+            case "domain": properties[.domain] = value
+            case "expires":
+                if let date = Self.cookieDateFormatter.date(from: value) { properties[.expires] = date }
+            case "secure": properties[.secure] = "TRUE"
+            case "httponly": properties[.discard] = "FALSE"
+            default: break
+            }
+        }
+        if properties[.domain] == nil { properties[.domain] = ".xiaohongshu.com" }
+        if properties[.path] == nil { properties[.path] = "/" }
+        return properties
+    }
+
+    private static let cookieDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f
+    }()
 
     private func success(_ json: JSONValue) -> Bool {
         if let value = json.first("success")?.boolValue { return value }
@@ -230,8 +316,8 @@ final class XHSNativeLogin {
         return APIError.business(code: code, message: message)
     }
 
-    private func merge(_ incoming: [HTTPCookie]) {
-        for cookie in incoming { cookieStorage.setCookie(cookie) }
+    private func put(_ cookie: HTTPCookie) {
+        jar[cookie.name] = cookie
     }
 
     private func makeCookie(name: String, value: String) -> HTTPCookie? {
