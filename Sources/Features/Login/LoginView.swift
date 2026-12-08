@@ -14,15 +14,12 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            // 手机号登录走原生 HTTP；只有扫码/官方页兜底才挂临时 WebView。
-            if model.step == .web || model.step == .qr {
-                // 官方页登录时整页可见可点；扫码页保持隐形，只用来读二维码。
-                WebViewHost(bridge: bridge)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(model.step == .web ? 1 : 0.01)
-                    .allowsHitTesting(model.step == .web)
-                    .clipped()
-            }
+            // 隐藏 WebView 全程挂载：原生 HTTP 被风控拦下时，用它代提交同一个验证码，用户无感。
+            WebViewHost(bridge: bridge)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(model.step == .web ? 1 : 0.01)
+                .allowsHitTesting(model.step == .web)
+                .clipped()
 
             switch model.step {
             case .phone:
@@ -41,6 +38,7 @@ struct LoginView: View {
         }
         .task {
             if environment.account?.isLoggedIn == true { dismiss() }
+            await prepareOfficialLogin()
         }
     }
 
@@ -283,6 +281,12 @@ struct LoginView: View {
 
     // MARK: - 动作
 
+    /// 后台把官方登录弹窗准备好，并把手机号填进去（不点发送，短信只发一条）
+    private func prepareOfficialLogin() async {
+        _ = await bridge.loadPage("https://www.xiaohongshu.com/explore")
+        _ = await bridge.openLoginModal()
+    }
+
     private func sendCode() async {
         model.isSending = true
         model.errorText = nil
@@ -293,6 +297,8 @@ struct LoginView: View {
             model.statusText = message.isEmpty ? "验证码已发送" : message
             model.startCountdown()
             Haptics.success()
+            // 后台把手机号同步进官方弹窗，提交时可以直接填码
+            _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
         } catch {
             model.isSending = false
             model.statusText = ""
@@ -312,14 +318,23 @@ struct LoginView: View {
             Haptics.success()
             dismiss()
         } catch {
+            // 原生 login/code 被风控拦（406）：用隐藏官方弹窗提交同一个验证码，用户无感
+            let web = await bridge.submitSMSCode(model.code)
+            var ok = web.ok
+            if !ok { ok = await bridge.checkLoggedIn() }
+            if ok {
+                model.isLoggingIn = false
+                model.statusText = ""
+                Haptics.success()
+                await finish()
+                return
+            }
             model.isLoggingIn = false
             model.statusText = ""
             model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
-            // login/code 被风控拦下（406）时，官方页面能走滑块验证，直接切过去
-            if nativeLogin.lastTrace.contains("status=406") {
-                model.step = .web
-            }
+            // 官方弹窗也过不去（多半要滑块）：才把网页露出来让用户手动完成
+            model.step = .web
         }
     }
 
