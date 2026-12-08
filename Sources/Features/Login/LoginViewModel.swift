@@ -8,7 +8,7 @@ final class LoginViewModel {
         case phone, qr, web
     }
 
-    var step: Step = .phone
+    var step: Step = .web
     var phone = ""
     var code = ""
     var zone = "86"

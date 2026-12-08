@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 登录页：默认原生手机号登录，可切原生扫码；官方任何一步不配合就落到内嵌官方页。
+/// 登录页：默认走官方页面登录（官方页自己处理验证码/风控，不会 406）；原生手机号与扫码作为备选。
 struct LoginView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
@@ -16,9 +16,10 @@ struct LoginView: View {
         ZStack {
             // 手机号登录走原生 HTTP；只有扫码/官方页兜底才挂临时 WebView。
             if model.step == .web || model.step == .qr {
+                // 官方页登录时整页可见可点；扫码页保持隐形，只用来读二维码。
                 WebViewHost(bridge: bridge)
-                    .frame(width: 390, height: 844)
-                    .opacity(0.01)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(model.step == .web ? 1 : 0.01)
                     .allowsHitTesting(model.step == .web)
                     .clipped()
             }
@@ -231,8 +232,8 @@ struct LoginView: View {
             .padding(.vertical, 10)
             .background(Color(.systemBackground))
 
-            // 这一层把隐藏 WebView 露出来，让用户自己操作官方登录
-            Color.clear
+            // 上面是标题栏，下面是官方页面本体（WebViewHost 在 ZStack 底层，整页可点）
+            Spacer(minLength: 0)
         }
     }
 
