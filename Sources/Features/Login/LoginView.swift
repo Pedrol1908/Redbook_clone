@@ -89,6 +89,18 @@ struct LoginView: View {
                     .padding(.top, 10)
             }
 
+            if model.needsManualWeb {
+                Button {
+                    model.step = .web
+                } label: {
+                    Label("需要完成一次安全验证", systemImage: "hand.tap")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.accent)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
+            }
+
             if let errorText = model.errorText {
                 Text(errorText)
                     .font(Theme.Typography.meta)
@@ -287,7 +299,21 @@ struct LoginView: View {
         _ = await bridge.openLoginModal()
     }
 
+    /// 把网页会话的真实 cookie 灌进原生登录器：只带 a1/webId/b1 的请求会被 login/code 直接拒，
+    /// 浏览器真实请求还带 gid / websectiga / xsecappid / abRequestId 这些反爬字段。
+    private func seedNativeLogin() async {
+        var cookies = await bridge.cookieSnapshot()
+        let webNames = Set(cookies.map { $0.name })
+        let native = NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current())
+        cookies.append(contentsOf: native.filter { !webNames.contains($0.name) })
+        guard !cookies.isEmpty else { return }
+        // 网页带 a1 时先接管设备身份，保证签名用的 a1 与 cookie 里的 a1 是同一个
+        DeviceFingerprint.adopt(from: cookies)
+        nativeLogin.seed(cookies)
+    }
+
     private func sendCode() async {
+        await seedNativeLogin()
         model.isSending = true
         model.errorText = nil
         model.statusText = "正在发送验证码…"
@@ -310,6 +336,7 @@ struct LoginView: View {
         model.isLoggingIn = true
         model.errorText = nil
         model.statusText = "正在登录…"
+        model.needsManualWeb = false
         do {
             // 先看原生 user/me：已经登录过就别再走一遍验证码
             if await environment.verifyLoggedIn() {
@@ -318,6 +345,7 @@ struct LoginView: View {
                 await finish()
                 return
             }
+            await seedNativeLogin()
             let result = try await nativeLogin.login(phone: model.phone, code: model.code, zone: model.zone)
             guard result.profileLoaded else {
                 throw APIError.business(code: -1, message: "服务端判定为游客会话，还没真正登录")
@@ -348,10 +376,8 @@ struct LoginView: View {
             model.statusText = ""
             model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
-            model.step = .web
-            await waitForLogin()
-            // 官方弹窗也过不去（多半要滑块）：才把网页露出来让用户手动完成
-            model.step = .web
+            model.errorText = "原生登录被拦住了。点下面「需要完成一次安全验证」补齐，或者左上角改用扫码登录。\n\n" + error.localizedDescription + "\n\n" + nativeLogin.lastTrace
+            model.needsManualWeb = true
         }
     }
 

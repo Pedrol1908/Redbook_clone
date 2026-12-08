@@ -17,6 +17,8 @@ final class LoginViewModel {
     var isLoggingIn = false
     var errorText: String?
     var statusText = ""
+    /// 原生与隐藏网页都没过：只给一个手动入口，不自动把网页顶上来
+    var needsManualWeb = false
     /// 扫码页的二维码（base64 或 URL）
     var qrImage = ""
     var qrState = "正在获取二维码…"
