@@ -8,7 +8,9 @@ extension URL {
     init?(xhsSafe string: String) {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let normalized = trimmed.hasPrefix("//") ? "https:" + trimmed : trimmed
+        // 官方 CDN 给的是 http，ATS 默认拦 http；CDN 同时支持 https，直接升级
+        let upgraded = trimmed.hasPrefix("http://") ? "https://" + String(trimmed.dropFirst(7)) : trimmed
+        let normalized = upgraded.hasPrefix("//") ? "https:" + upgraded : upgraded
         if let url = URL(string: normalized) {
             self = url
             return

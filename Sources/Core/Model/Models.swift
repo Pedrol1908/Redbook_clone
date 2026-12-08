@@ -94,7 +94,13 @@ extension Note {
         self.authorName = user.first("nickname", "nickName", "name")?.stringValue ?? "未知用户"
         self.authorAvatarURL = user.first("avatar", "image", "avatarUrl", "avatar_url")?.urlValue
         self.authorId = user.first("userId", "id", "user_id")?.stringValue ?? ""
-        self.coverURL = cover?.first("url", "urlDefault", "url_default", "urlPre")?.urlValue ?? cover?.urlValue
+        // SSR 卡片的 cover.url 是空串，真地址在 infoList 里（WB_DFT 原图 / WB_PRV 预览）
+        var coverCandidate = cover?.first("url", "urlDefault", "url_default", "urlPre")?.urlValue
+        if coverCandidate == nil, let infoList = cover?.first("infoList", "info_list")?.arrayValue {
+            let preferred = infoList.first { $0.first("imageScene", "image_scene")?.stringValue == "WB_DFT" } ?? infoList.first
+            coverCandidate = preferred?.first("url")?.urlValue
+        }
+        self.coverURL = coverCandidate ?? cover?.urlValue
         self.aspectRatio = ratio
         let interact = card.first("interactInfo", "interact_info")
         self.likeCount = CountParser.parse(interact?.first("likedCount", "liked_count", "likeCount", "likes") ?? card.first("likedCount", "liked_count", "likeCount", "likes"))

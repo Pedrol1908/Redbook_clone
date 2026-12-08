@@ -91,7 +91,7 @@ struct LoginView: View {
 
             if model.needsManualWeb {
                 Button {
-                    model.step = .web
+                    Task { await finishVerification() }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "hand.tap.fill")
@@ -396,6 +396,21 @@ struct LoginView: View {
             model.errorText = "原生登录被拦住了。点下面「需要完成一次安全验证」补齐，或者左上角改用扫码登录。\n\n" + error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             model.needsManualWeb = true
         }
+    }
+
+    /// 「完成安全验证」：先在隐藏弹窗里提交一次，确实需要滑块才把官方页面露出来
+    private func finishVerification() async {
+        guard !model.isLoggingIn else { return }
+        model.isLoggingIn = true
+        model.statusText = "正在完成验证…"
+        _ = await bridge.openLoginModal()
+        _ = await bridge.fillPhone(model.phone, areaCode: model.zone)
+        _ = await bridge.submitSMSCode(model.code)
+        await waitForLogin()
+        if await environment.verifyLoggedIn() { return }
+        model.isLoggingIn = false
+        model.statusText = ""
+        model.step = .web
     }
 
     /// 官方页面兜底后轮询原生 user/me：guest=false 才算登录成功
