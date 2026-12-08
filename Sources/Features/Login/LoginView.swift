@@ -235,6 +235,10 @@ struct LoginView: View {
             // 上面是标题栏，下面是官方页面本体（WebViewHost 在 ZStack 底层，整页可点）
             Spacer(minLength: 0)
         }
+        .task {
+            // 切到官方页时自动把登录弹窗顶出来，用户只需要完成滑块/验证码
+            _ = await bridge.openLoginModal()
+        }
     }
 
     // MARK: - 顶部条
@@ -312,6 +316,10 @@ struct LoginView: View {
             model.statusText = ""
             model.errorText = error.localizedDescription + "\n\n" + nativeLogin.lastTrace
             Haptics.warning()
+            // login/code 被风控拦下（406）时，官方页面能走滑块验证，直接切过去
+            if nativeLogin.lastTrace.contains("status=406") {
+                model.step = .web
+            }
         }
     }
 
