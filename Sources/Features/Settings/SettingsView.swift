@@ -152,6 +152,11 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
 
+                Button("重置设备身份（换一个 a1）") {
+                    DeviceFingerprint.resetIdentity()
+                    toast = "已重置，下次请求用新设备身份"
+                }
+
                 Text("官方 fe-login 包的 635 个模块跑在 App 内的 JavaScriptCore 里，签名由官方代码自己算，不加载任何网页。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)

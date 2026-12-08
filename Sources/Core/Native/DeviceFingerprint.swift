@@ -127,6 +127,18 @@ enum DeviceFingerprint {
         }
     }
 
+    /// 风控把设备标记住时（send_code 一直失败）换一套身份：清掉 a1 / webId / b1 并抬升 generation。
+    static func resetIdentity() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: a1Key)
+        defaults.removeObject(forKey: webIdKey)
+        defaults.removeObject(forKey: b1Key)
+        defaults.set(3, forKey: generationKey)
+        _ = a1
+        _ = webId
+        _ = b1
+    }
+
     /// 常用公共参数（xy-common-params / xy-platform-info 的原料）
     static var commonParams: [String: String] {
         [

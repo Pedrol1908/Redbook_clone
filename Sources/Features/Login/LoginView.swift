@@ -320,7 +320,8 @@ struct LoginView: View {
     }
 
     private func sendCode() async {
-        await seedNativeLogin()
+        // 发短信不碰 WebView：cookieSnapshot 要等 WKWebView，卡住就变成「点了没反应」
+        nativeLogin.seed(NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current()))
         model.isSending = true
         model.errorText = nil
         model.statusText = "正在发送验证码…"
