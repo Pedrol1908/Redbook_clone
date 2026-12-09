@@ -343,8 +343,6 @@ final class AppSettings {
         static let prefersReducedGlass = "xhs.settings.prefersReducedGlass"
         static let useNativeAPI = "xhs.settings.useNativeAPI"
         static let kernelGeneration = "xhs.settings.kernelGeneration"
-        static let signTemplate = "xhs.settings.signTemplate"
-        static let signSidecar = "xhs.settings.signSidecar"
     }
 
     private let defaults: UserDefaults
@@ -402,21 +400,6 @@ final class AppSettings {
                 defaults.set(false, forKey: Keys.useWebSource)
             }
         }
-    }
-
-    /// 抓包得到的 header 模板（JSON 字符串）
-    var signatureTemplateJSON: String? {
-        get { defaults.string(forKey: Keys.signTemplate) }
-        set { defaults.set(newValue, forKey: Keys.signTemplate) }
-    }
-
-    /// 伴生进程地址（越狱机上的签名服务）
-    var signatureSidecarURL: URL? {
-        get {
-            guard let raw = defaults.string(forKey: Keys.signSidecar), !raw.isEmpty else { return nil }
-            return URL(string: raw)
-        }
-        set { defaults.set(newValue?.absoluteString ?? "", forKey: Keys.signSidecar) }
     }
 
     /// 关闭玻璃后全站退回不透明，用于低端机与辅助功能。

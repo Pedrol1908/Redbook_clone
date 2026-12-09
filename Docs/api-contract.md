@@ -60,4 +60,4 @@ wrangler deploy                        # 配置文件 wrangler.toml 已入库
 | HTTP 429 / 5xx | 退避重试 1 次（`HTTPTransport`） |
 | `code != 0` | 抛 `APIError.business`，UI 显示 message |
 | 解码失败 | `APIError.decoding`，不重试 |
-| 无网络 | 展示 `NoteRepository` 的 SwiftData 缓存 |
+| 无网络 | 显示离线或连接失败提示 |

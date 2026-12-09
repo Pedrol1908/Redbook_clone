@@ -73,11 +73,6 @@ final class WebViewClient: XHSAPI {
         await bridge.readHotSearch()
     }
 
-    /// 消息列表滚到底，触发加载更多
-    func scrollNotifications() async {
-        await bridge.scrollNotifications()
-    }
-
     /// 关注流
     func followingFeed() async throws -> NotePage {
         guard await bridge.loadFollowFeed() else {
@@ -294,15 +289,5 @@ extension WebViewClient: XHSWriteAPI {
         return order
             .map { TopicItem(name: $0, noteCount: counts[$0] ?? 0) }
             .sorted { $0.noteCount > $1.noteCount }
-    }
-
-    func notifications(kind: NotificationItem.Kind) async throws -> [NotificationItem] {
-        let raw = await bridge.readNotifications(kind: kind.rawValue)
-        guard let data = raw.data(using: .utf8),
-              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let list = json.first("list")?.arrayValue else { return [] }
-        return list.enumerated().compactMap { index, item in
-            NotificationItem(json: item, kind: kind, index: index)
-        }
     }
 }

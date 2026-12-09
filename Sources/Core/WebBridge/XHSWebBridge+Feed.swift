@@ -96,11 +96,6 @@ extension XHSWebBridge {
 
     // MARK: - 详情扩展
 
-    /// 详情页的相关推荐：官方详情页底部/右侧也是 note-item 结构
-    func readRelatedCards() async -> String {
-        await readDOMCards(timeoutMs: 8000)
-    }
-
     /// 收藏面板：官方点收藏后会弹「选择专辑」，这里补一次确定
     func confirmCollectIfNeeded() async {
         _ = await perform("""
@@ -264,29 +259,6 @@ extension XHSWebBridge {
         }).filter(function (item) { return !!item.userId; });
         return JSON.stringify(out);
         """)
-    }
-
-    /// 把官方消息列表滚到底，触发加载更多
-    func scrollNotifications() async {
-        _ = await perform("""
-        const list = document.querySelector('.notification-list, .message-list, .notice-list, .notifications');
-        if (list) { list.scrollTop = list.scrollHeight; } else { window.scrollTo(0, document.body.scrollHeight); }
-        await new Promise(function (r) { setTimeout(r, 1200); });
-        return JSON.stringify({ ok: true });
-        """)
-    }
-
-    /// 消息未读数
-    func readUnreadCount() async -> Int {
-        let raw = await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const n = (s.notification && s.notification.notificationCount) || {};
-        return JSON.stringify({ unread: n.unreadCount || 0, mentions: n.mentions || 0, likes: n.likes || 0, connections: n.connections || 0 });
-        """)
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let unread = obj["unread"] as? Int else { return 0 }
-        return unread
     }
 
     /// 回复某条评论：找到该评论的「回复」按钮 → 填内容 → 发送

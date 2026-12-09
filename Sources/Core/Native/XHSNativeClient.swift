@@ -9,14 +9,6 @@ enum XHSEndpoints {
     static let noteFeed = "/api/sns/web/v1/feed"
     static let commentPage = "/api/sns/web/v2/comment/page"
     static let commentSubPage = "/api/sns/web/v2/comment/sub/page"
-    static let commentPost = "/api/sns/web/v1/comment/post"
-    static let noteLike = "/api/sns/web/v1/note/like"
-    static let noteCollect = "/api/sns/web/v1/note/collect"
-    static let userPosted = "/api/sns/web/v1/user_posted"
-    static let youLikes = "/api/sns/web/v1/you/likes"
-    static let youConnections = "/api/sns/web/v1/you/connections"
-    static let unreadCount = "/api/sns/web/unread_count"
-    static let searchTrending = "/api/sns/web/v1/search/trending/query"
 }
 
 /// 原生 JSON 数据源：用页面内签名 + URLSession 直连官方 Web API。
@@ -142,27 +134,7 @@ final class XHSNativeClient: XHSAPI {
         return CommentPage(comments: list.compactMap(Comment.init(json:)), cursor: nil, hasMore: false)
     }
 
-    // MARK: - 扩展读取（设置页自检 / 后续功能用）
-
-    func unreadCount() async throws -> Int {
-        let json = try await get(path: XHSEndpoints.unreadCount)
-        return json.first("data")?.first("unread_count", "unreadCount")?.intValue ?? 0
-    }
-
-    func likedNotes(cursor: String?) async throws -> [Note] {
-        let json = try await post(path: XHSEndpoints.youLikes, payload: [
-            "cursor": cursor ?? "",
-            "num": 20
-        ])
-        let items = (json.first("data") ?? json).first("notes", "items")?.arrayValue ?? []
-        return items.compactMap { Note(json: $0.first("note_card", "noteCard") ?? $0) }
-    }
-
     // MARK: - 请求
-
-    private func get(path: String) async throws -> JSONValue {
-        try await send(path: path, method: "GET", payload: nil)
-    }
 
     private func post(path: String, payload: [String: Any]) async throws -> JSONValue {
         try await send(path: path, method: "POST", payload: payload)

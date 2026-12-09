@@ -23,10 +23,6 @@ targets:
     platform: iOS
     sources:
       - path: Sources
-        excludes:
-          - "Features/Shop/**"
-          - "Features/Compose/**"
-          - "Features/Inbox/**"
       - path: Resources
         excludes:
           - "Info.plist"

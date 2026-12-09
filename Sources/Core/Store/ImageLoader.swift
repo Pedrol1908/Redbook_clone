@@ -37,27 +37,6 @@ actor ImageLoader {
         return img
     }
 
-    /// 诊断面板用：磁盘缓存张数 / 字节数 + 内存缓存上限
-    func stats() -> (diskCount: Int, memoryLimit: Int, diskBytes: Int) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: diskURL, includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        var total = 0
-        for file in files {
-            if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                total += size
-            }
-        }
-        return (files.count, memory.totalCostLimit, total)
-    }
-
-    /// 清空两级缓存
-    func clearDiskCache() {
-        memory.removeAllObjects()
-        let files = (try? FileManager.default.contentsOfDirectory(at: diskURL, includingPropertiesForKeys: nil)) ?? []
-        for file in files {
-            try? FileManager.default.removeItem(at: file)
-        }
-    }
-
     private static func hash(_ s: String) -> String {
         var h: UInt64 = 5381
         for b in s.utf8 { h = (h &* 33) &+ UInt64(b) }

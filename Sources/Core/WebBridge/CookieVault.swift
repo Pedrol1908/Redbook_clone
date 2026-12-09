@@ -98,38 +98,6 @@ enum AccountVault {
         readAll().sorted { $0.lastUsedAt > $1.lastUsedAt }
     }
 
-    /// 旧版本（单账号）把 cookie 存在另一个钥匙串条目里。
-    /// 升级后第一次启动把它搬过来，避免「升级即掉登录」——掉登录后官方网页版不给看笔记正文。
-    static func migrateLegacyIfNeeded() {
-        guard readAll().isEmpty else { return }
-        let legacyQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.example.xhsclone.webcookies",
-            kSecAttrAccount as String: "xiaohongshu.com"
-        ]
-        var lookup = legacyQuery
-        lookup[kSecReturnData as String] = true
-        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
-
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let cookies = try? JSONDecoder().decode([StoredCookie].self, from: data),
-              !cookies.isEmpty else { return }
-
-        let legacy = StoredAccount(
-            id: "legacy",
-            nickname: "已保存的账号",
-            avatar: "",
-            redId: "",
-            cookies: cookies,
-            addedAt: Date(),
-            lastUsedAt: Date()
-        )
-        writeAll([legacy])
-        setCurrent("legacy")
-    }
-
     static func upsert(_ account: StoredAccount) {
         var all = readAll()
         if let index = all.firstIndex(where: { $0.id == account.id }) {

@@ -28,15 +28,10 @@ final class XHSWebBridge: NSObject {
     private var webView: WKWebView? { boxes.compactMap(\.value).last }
 
     private(set) var isLoaded = false
-    private(set) var isBusy = false
-    var lastResult: String = ""
     var kernelText: String = "未挂载"
 
     // MARK: - 统计与空闲休眠
 
-    /// 一共发起过多少次页面加载（诊断面板用）
-    private(set) var navigationCount = 0
-    private(set) var lastActivityAt = Date()
     private(set) var isAsleep = false
     /// 有可见的网页界面（登录页 / 调试页）时不要休眠，否则用户正在操作页面会被刷掉
     var userFacingActive = false
@@ -79,7 +74,6 @@ final class XHSWebBridge: NSObject {
         isLoaded = false
         isAsleep = false
         currentURLString = urlString
-        navigationCount += 1
         touch()
         kernelText = "加载中…"
         if cookiesRestored {
@@ -132,7 +126,6 @@ final class XHSWebBridge: NSObject {
             restored += 1
         }
         cookiesRestored = true
-        if restored > 0 { lastResult = "已恢复 \(restored) 个 cookie" }
         return restored
     }
 
@@ -149,7 +142,6 @@ final class XHSWebBridge: NSObject {
         let mine = await cookieSnapshot()
         guard !mine.isEmpty else { return }
         await cookieSink?(mine)
-        lastResult = "cookie 快照已更新（\(mine.count) 个）"
     }
 
     /// 清掉 WKWebView 的 cookie / localStorage / IndexedDB（切账号、退出登录都用它）
@@ -168,7 +160,6 @@ final class XHSWebBridge: NSObject {
     @MainActor
     func logout() async {
         await clearWebsiteData()
-        lastResult = "已清空站点数据"
         load(Self.defaultExploreURL)
     }
 
@@ -290,34 +281,6 @@ final class XHSWebBridge: NSObject {
     }
 
     // MARK: - 账号与登录态
-
-    /// 登录态：站点用户状态 + cookie 键名诊断（web_session 是 HttpOnly，看不到值）
-    func checkLoginRaw() async -> String {
-        _ = await waitUntilReady()
-        return await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const user = s.user || {};
-        const info = (user.userInfo && user.userInfo.value) || user.userInfo
-          || (user.user && user.user.value) || user.user || null;
-        const nickname = (info && (info.nickname || info.nickName || info.name)) || user.nickname || '';
-        const userId = (info && (info.userId || info.id)) || user.userId || '';
-        const flag = (user.loggedIn && user.loggedIn.value) ?? user.loggedIn
-          ?? (user.isLogin && user.isLogin.value) ?? user.isLogin;
-        const loggedIn = !!(nickname || userId || flag);
-        return JSON.stringify({
-          href: location.href,
-          loggedIn: loggedIn,
-          nickname: nickname,
-          avatar: (info && (info.avatar || info.image)) || user.avatar || '',
-          cookieKeys: document.cookie.split(';').map(function (c) { return c.split('=')[0].trim(); }).slice(0, 20),
-          userKeys: Object.keys(user).slice(0, 20)
-        });
-        """)
-    }
-
-    func checkLogin() async {
-        _ = await checkLoginRaw()
-    }
 
     /// 当前登录账号（供「我」页与启动恢复用）。
     /// 返回 { href, loggedIn, info, userKeys }；info 是解包后的用户对象。
@@ -510,18 +473,6 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
-    /// 给调试页用：直接返回卡片数量和首卡 DOM，确认选择器是否命中。
-    func readDOMDebug() async -> String {
-        await perform("""
-        const nodes = Array.from(document.querySelectorAll('section.note-item[data-note-id]'));
-        return JSON.stringify({
-          href: location.href,
-          count: nodes.length,
-          first: nodes.length ? nodes[0].outerHTML.slice(0, 2500) : ''
-        });
-        """)
-    }
-
     /// 笔记详情对象（原始 JSON）。
     /// 必须按 noteId 取：官方 SPA 的 noteDetailMap 会同时留着上一篇，
     /// 直接取 Object.values(map)[0] 就会出现「点第二篇显示第一篇」。
@@ -609,123 +560,11 @@ final class XHSWebBridge: NSObject {
         """)
     }
 
-    /// 评论区：先滚几次触发懒加载，再读状态里的评论列表。
-    /// 列表与游标字段都做了多候选兜底，取不到就返回空列表。
-    func readCommentsJSON(scrollTimes: Int = 3) async -> String {
-        await perform("""
-        for (let i = 0; i < \(scrollTimes); i++) {
-          window.scrollTo(0, document.body.scrollHeight);
-          await new Promise(function (r) { setTimeout(r, 700); });
-        }
-        const s = window.__INITIAL_STATE__ || {};
-        const note = s.note || {};
-        const map = note.noteDetailMap || {};
-        const first = Object.values(map)[0];
-        const noteObj = first ? (first.note || first) : {};
-        const comments = noteObj.comments || note.comments || (first && first.comments) || {};
-        let list = [];
-        if (Array.isArray(comments)) {
-          list = comments;
-        } else {
-          list = comments.list || comments.comments || comments.items || comments.data || [];
-        }
-        const cursor = comments.cursor || comments.nextCursor || comments.next_cursor
-          || comments.pageToken || comments.page_token || null;
-        return JSON.stringify({
-          list: Array.isArray(list) ? list : [],
-          cursor: cursor,
-          hasMore: !!(comments.hasMore || comments.has_more || cursor)
-        });
-        """)
-    }
-
-    func readState() async {
-        await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const feeds = (s.feed && s.feed.feeds) || [];
-        const first = feeds.length ? feeds[0] : null;
-        return JSON.stringify({
-          href: location.href,
-          feeds: feeds.length,
-          firstKeys: first ? Object.keys(first) : [],
-          head: first ? JSON.stringify(first).slice(0, 1200) : ''
-        });
-        """)
-    }
-
-    // MARK: - 调试探针
-
-    func readFeedState() async {
-        await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const feeds = (s.feed && s.feed.feeds) || [];
-        const first = feeds.length ? feeds[0] : null;
-        return JSON.stringify({
-          href: location.href,
-          count: feeds.length,
-          firstKeys: first ? Object.keys(first) : [],
-          head: first ? JSON.stringify(first).slice(0, 1500) : ''
-        });
-        """)
-    }
-
-    func readSearchState() async {
-        await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const feeds = (s.search && s.search.feeds) || [];
-        const first = feeds.length ? feeds[0] : null;
-        return JSON.stringify({
-          href: location.href,
-          count: feeds.length,
-          firstKeys: first ? Object.keys(first) : [],
-          head: first ? JSON.stringify(first).slice(0, 1500) : ''
-        });
-        """)
-    }
-
-    func checkSigner() async {
-        await perform("""
-        const keys = Object.keys(window).filter(function (k) { return /webms|sign|xhs|encrypt/i.test(k); });
-        return JSON.stringify({
-          href: location.href,
-          webmsxyw: typeof window._webmsxyw,
-          suspiciousGlobals: keys.slice(0, 20)
-        });
-        """)
-    }
-
-    /// 在页面里找到「登录」入口并点开登录弹窗
-    func openLoginEntry() async {
-        await perform("""
-        const nodes = Array.from(document.querySelectorAll('button, a, span, div'));
-        const exact = nodes.find(function (el) {
-          const t = (el.innerText || '').trim();
-          return t === '登录' || t === '登录/注册';
-        });
-        const loose = exact || nodes.find(function (el) {
-          const t = (el.innerText || '').trim();
-          return t.length > 0 && t.length <= 6 && t.indexOf('登录') === 0;
-        });
-        if (loose) {
-          loose.click();
-          return JSON.stringify({ clicked: true, tag: loose.tagName, text: (loose.innerText || '').slice(0, 20), href: location.href });
-        }
-        return JSON.stringify({ clicked: false, href: location.href });
-        """)
-    }
-
-    // MARK: - 私有
-
     @discardableResult
     @MainActor
     func perform(_ js: String, arguments: [String: Any] = [:]) async -> String {
-        isBusy = true
-        lastResult = "运行中…"
         touch()
-        let result = await run(js, arguments: arguments)
-        lastResult = result
-        isBusy = false
-        return result
+        return await run(js, arguments: arguments)
     }
 
     // MARK: - 空闲休眠（省内存与电量）
@@ -733,7 +572,6 @@ final class XHSWebBridge: NSObject {
     /// 记录一次活动，并把休眠定时器重新计时
     @MainActor
     func touch() {
-        lastActivityAt = Date()
         scheduleIdleSleep()
     }
 
@@ -760,13 +598,6 @@ final class XHSWebBridge: NSObject {
         isLoaded = false
         kernelText = "已休眠"
         webView.load(URLRequest(url: URL(string: "about:blank")!))
-    }
-
-    @MainActor
-    func wake() {
-        guard isAsleep else { return }
-        isAsleep = false
-        load(Self.defaultExploreURL)
     }
 
     private static func escape(_ text: String) -> String {

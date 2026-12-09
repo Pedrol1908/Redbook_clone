@@ -1,6 +1,6 @@
 # XHSClone
 
-XHSClone 是以 `com.example.xhsclone` 构建的独立 iOS 工程。首页和「我」使用 iOS 26 的系统 Liquid Glass 底栏，搜索在首页工具栏，登录入口在「我」。购物、发布和消息的页面目录已从应用构建目标排除。
+XHSClone 是以 `com.example.xhsclone` 构建的独立 iOS 工程。首页和「我」使用 iOS 26 的系统 Liquid Glass 底栏，搜索在首页工具栏，登录入口在「我」。工程聚焦笔记浏览、搜索、详情和账号。
 
 - 数据源：JustOneAPI 小红书只读四接口（搜索 / 详情 / 评论 / 回复），经自建中转服务转发，客户端不持有 Token
 - 设计参考：Apple *Graphics, Drawing and Animation*、*Adopting Liquid Glass*
@@ -27,7 +27,7 @@ open XHSClone.xcodeproj
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 工程骨架、分层、依赖注入、设计 token | ✅ |
-| M1 | 四接口客户端、容错解码、SwiftData 缓存、fixture 数据源、中转服务 | ✅ |
+| M1 | 四接口客户端、容错解码、fixture 数据源、中转服务 | ✅ |
 | M2 | 双列瀑布流、笔记详情、图集、评论分页、图片降采样 + 两级缓存 | ✅ |
 | M3 | 玻璃层抽象、辅助功能降级 | ✅（iOS 26 系统玻璃，见 Docs/liquid-glass.md） |
 | M4 | 埋点对齐、空/错/加载态、深色模式、文档 | ✅ |
@@ -41,7 +41,7 @@ Sources/
 ├─ Core/
 │  ├─ Network/          XHSAPI 协议、XHSClient（远端）、FixtureClient（本地）、Endpoint、HTTPTransport
 │  ├─ Model/            JSONValue（容错解码）、Note/NoteDetail/Comment
-│  ├─ Store/            Persistence（SwiftData）、NoteRepository、ImageLoader（downsample + 两级缓存）
+│  ├─ Store/            NoteRepository、ImageLoader（降采样与两级图片缓存）
 │  └─ Telemetry/        Telemetry（point_id / module_id / target_type）
 ├─ DesignSystem/        Theme、GlassBackground、WaterfallLayout、FlowLayout、RemoteImage
 └─ Features/            Feed、Search、Detail、Comments、Profile、Placeholder

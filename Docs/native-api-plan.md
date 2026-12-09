@@ -52,7 +52,7 @@ python Tools/analyze_capture.py xhs-capture.jsonl
 
 - 优点：不用逆算法，官方更新也不用改。
 - 缺点：依赖一台常开的越狱设备。
-- XHSClone 侧已支持：设置里填伴生进程地址即可（`SidecarSigner`）。
+- 此处为早期方案记录。当前构建使用默认签名路径。
 
 ### B. 逆 KasaSDK
 

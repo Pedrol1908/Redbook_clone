@@ -9,5 +9,4 @@ protocol XHSWriteAPI {
     func postComment(noteId: String, text: String) async throws -> Bool
     func searchUsers(keyword: String) async throws -> [UserCard]
     func searchTopics(keyword: String) async throws -> [TopicItem]
-    func notifications(kind: NotificationItem.Kind) async throws -> [NotificationItem]
 }
