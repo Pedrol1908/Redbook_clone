@@ -5,13 +5,24 @@ import UIKit
 struct FeedView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = FeedViewModel()
-    @State private var showLogin = false
+    @State private var loginMode: LoginView.Mode?
     @State private var showSearch = false
     @State private var columns = 2
     @State private var path: [DetailRoute] = []
     @State private var toast: String?
     @State private var sheetKind: InteractionLog.Kind?
     @State private var showSettings = false
+
+    private var hasAccount: Bool { environment.account?.isLoggedIn == true }
+
+    private var needsAccountLogin: Bool {
+        model.requiresAccountLogin || environment.browseSessionNeedsLogin
+    }
+
+    private var publicFeedTitle: String {
+        if needsAccountLogin { return "账号需要重新登录 · 公开推荐" }
+        return hasAccount ? "账号推荐暂不可用 · 公开推荐" : "公开推荐"
+    }
 
     private var cityName: String {
         let raw = environment.account?.location ?? environment.account?.ipLocation ?? ""
@@ -29,10 +40,12 @@ struct FeedView: View {
                     }
                     if model.notes.first?.isFromPublicFeed == true {
                         HStack {
-                            Text(environment.account?.isLoggedIn == true ? "账号推荐暂不可用 · 公开推荐" : "公开推荐")
+                            Text(publicFeedTitle)
                                 .foregroundStyle(Theme.Color.secondaryText)
                             Spacer()
-                            if environment.account?.isLoggedIn == true {
+                            if needsAccountLogin {
+                                Button("重新登录") { loginMode = .reauthenticate }
+                            } else if hasAccount {
                                 Button("重试账号推荐") { Task { await refresh() } }
                                     .disabled(model.isLoading)
                             }
@@ -84,7 +97,7 @@ struct FeedView: View {
                 await model.loadChannels(client: client, sourceVersion: requested.sourceVersion)
             }
             .sheet(isPresented: $showSearch) { SearchView() }
-            .sheet(isPresented: $showLogin) { LoginView() }
+            .sheet(item: $loginMode) { LoginView(mode: $0) }
             .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
             .sheet(item: $sheetKind) { kind in
                 NavigationStack {
@@ -250,11 +263,14 @@ struct FeedView: View {
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                     .multilineTextAlignment(.center)
-                Button("重试") { Task { await refresh() } }
+                if failure.requiresLogin {
+                    Button(hasAccount ? "重新登录" : "登录小红书") {
+                        loginMode = hasAccount ? .reauthenticate : .signIn
+                    }
                     .buttonStyle(.borderedProminent)
-                if failure.requiresLogin, environment.account?.isLoggedIn != true {
-                    Button("登录小红书") { showLogin = true }
-                        .buttonStyle(.bordered)
+                } else {
+                    Button("重试") { Task { await refresh() } }
+                        .buttonStyle(.borderedProminent)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -312,7 +328,11 @@ struct FeedView: View {
             } else if let failure = model.paginationFailure {
                 VStack(spacing: Theme.Spacing.s) {
                     Text(failure.message)
-                    Button("重试加载更多") { requestNextPage() }
+                    if failure.requiresLogin {
+                        Button("重新登录") { loginMode = .reauthenticate }
+                    } else {
+                        Button("重试加载更多") { requestNextPage() }
+                    }
                 }
             } else if model.hasMore {
                 Button("加载更多") { requestNextPage() }

@@ -145,7 +145,7 @@ final class SearchViewModel {
                 switch apiError?.responseCode {
                 case 403, 406, -104:
                     errorText = "小红书暂未允许当前浏览会话执行搜索。"
-                case let code? where code != 401 && code != 429:
+                case let code? where !failure.requiresLogin && code != 429:
                     errorText = "搜索服务返回错误（\(code)）。"
                 default:
                     errorText = failure.message

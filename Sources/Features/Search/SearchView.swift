@@ -5,10 +5,11 @@ struct SearchView: View {
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
     @State private var columns = 2
-    @State private var showLogin = false
+    @State private var loginMode: LoginView.Mode?
     @Environment(\.dismiss) private var dismiss
 
     private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
+    private var hasAccount: Bool { environment.account?.isLoggedIn == true }
 
     var body: some View {
         NavigationStack {
@@ -35,13 +36,17 @@ struct SearchView: View {
                             .font(Theme.Typography.meta)
                             .foregroundStyle(Theme.Color.secondaryText)
                             .padding(.vertical, Theme.Spacing.m)
-                        if model.requiresLogin, environment.account?.isLoggedIn != true {
-                            Button("登录小红书") { showLogin = true }
-                                .buttonStyle(.bordered)
+                        if model.requiresLogin {
+                            Button(hasAccount ? "重新登录" : "登录小红书") {
+                                loginMode = hasAccount ? .reauthenticate : .signIn
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
                         if model.searchUnavailable, let url = URL.xhsOfficialSearch(keyword: model.keyword) {
                             HStack {
-                                Button("重试站内搜索") { Task { await submit() } }
+                                if !model.requiresLogin {
+                                    Button("重试站内搜索") { Task { await submit() } }
+                                }
                                 Link("在小红书搜索", destination: url)
                             }
                             .buttonStyle(.bordered)
@@ -80,7 +85,7 @@ struct SearchView: View {
             }
             .onChange(of: environment.dataSourceVersion) { _, _ in
                 let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !keyword.isEmpty else { return }
+                guard !keyword.isEmpty, !environment.isAddingAccount else { return }
                 Task { await submit() }
             }
             .navigationTitle("搜索")
@@ -100,17 +105,21 @@ struct SearchView: View {
                     UserProfileView(userId: userId)
                 }
             }
-            .sheet(isPresented: $showLogin) { LoginView() }
+            .sheet(item: $loginMode) { LoginView(mode: $0) }
             .task { await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil) }
         }
     }
 
     private func submit() async {
+        let repository = environment.repository
         await model.submit(
-            repository: environment.repository,
+            repository: repository,
             telemetry: environment.telemetry,
             client: environment.kernel.kind == .web ? environment.webClient : nil
         )
+        if model.requiresLogin, !Task.isCancelled {
+            environment.markBrowseSessionNeedsLogin(repository: repository)
+        }
     }
 
     private var searchField: some View {

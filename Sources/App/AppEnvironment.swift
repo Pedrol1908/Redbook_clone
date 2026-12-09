@@ -29,6 +29,7 @@ final class AppEnvironment {
     private(set) var isAddingAccount = false
     /// 数据源每换一次就 +1，列表页据此强制刷新。
     private(set) var dataSourceVersion: Int = 0
+    private(set) var browseSessionNeedsLogin = false
     private(set) var isBootstrapping = false
     /// 安全模式：上次启动在网页内核流程里崩过，这次先不挂 WebView
     var safeMode: Bool = false
@@ -89,7 +90,13 @@ final class AppEnvironment {
         let kernel = Self.makeKernel(settings: settings, accountStore: accountStore, bridge: webBridge)
         self.kernel = kernel
         repository = NoteRepository(api: kernel.makeBrowseAPI())
+        browseSessionNeedsLogin = false
         dataSourceVersion &+= 1
+    }
+
+    func markBrowseSessionNeedsLogin(repository: NoteRepository) {
+        guard kernel.kind == .native, self.repository === repository, account?.isLoggedIn == true else { return }
+        browseSessionNeedsLogin = true
     }
 
     /// 按设置装配内核：fixture > web 兜底 > native（默认）> 中转服务。
@@ -266,6 +273,12 @@ final class AppEnvironment {
     @MainActor
     func beginAddAccount() async {
         await persistCurrentAccountIfNeeded()
+        await beginReauthentication()
+    }
+
+    /// 用户重新登录时清理当前网页会话，保留已保存的账号。
+    @MainActor
+    func beginReauthentication() async {
         await webBridge.clearWebsiteData()
         account = nil
         accountStore.clear()

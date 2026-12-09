@@ -18,6 +18,11 @@ enum APIError: LocalizedError {
         }
     }
 
+    var requiresBrowseReauthentication: Bool {
+        if case .accountSessionUnavailable = self { return true }
+        return responseCode == 401 || responseCode == -100
+    }
+
     var errorDescription: String? {
         switch self {
         case .badURL: return "请求地址不合法"
@@ -50,12 +55,12 @@ struct BrowseFailure {
             message = "当前账号的浏览会话不可用，请重新登录。"
             return
         default:
-            requiresLogin = code == 401
+            requiresLogin = apiError?.requiresBrowseReauthentication == true
         }
 
         switch code {
-        case 401:
-            message = "浏览会话需要重新登录。"
+        case 401, -100:
+            message = "浏览会话已失效，请重新登录。"
         case 403, 406, -104:
             message = "内容服务暂时无法提供这条内容。"
         case 429:

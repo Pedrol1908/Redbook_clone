@@ -2,6 +2,15 @@ import SwiftUI
 import UIKit
 
 struct LoginView: View {
+    enum Mode: Hashable, Identifiable {
+        case signIn
+        case reauthenticate
+
+        var id: Self { self }
+    }
+
+    let mode: Mode
+
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
     @State private var model = LoginViewModel()
@@ -10,14 +19,23 @@ struct LoginView: View {
     @State private var finishingOfficialLogin = false
     @State private var openingOfficialPanel = false
     @State private var officialPageRevision = 0
+    @State private var reauthenticationPrepared = false
 
     private var bridge: XHSWebBridge { environment.webBridge }
     private var usesFixtures: Bool { environment.kernel.kind == .fixture }
 
+    init(mode: Mode = .signIn) {
+        self.mode = mode
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            if let panel = model.officialPanel {
+            if mode == .reauthenticate, !reauthenticationPrepared {
+                Spacer()
+                ProgressView("正在准备重新登录…")
+                Spacer()
+            } else if let panel = model.officialPanel {
                 officialLoginPanel(panel)
             } else {
                 phoneForm
@@ -34,7 +52,14 @@ struct LoginView: View {
             model.cancelCountdown()
         }
         .task {
-            if environment.account?.isLoggedIn == true { dismiss() }
+            if mode == .reauthenticate, !reauthenticationPrepared {
+                if !usesFixtures { await environment.beginReauthentication() }
+                guard !Task.isCancelled else { return }
+                model.showOfficialPanel(.phone)
+                reauthenticationPrepared = true
+            } else if mode == .signIn, environment.account?.isLoggedIn == true {
+                dismiss()
+            }
         }
     }
 
@@ -50,7 +75,7 @@ struct LoginView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("切换到扫码登录")
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || (mode == .reauthenticate && !reauthenticationPrepared))
             } else {
                 Button {
                     model.returnToPhoneForm()

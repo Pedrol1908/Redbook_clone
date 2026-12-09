@@ -72,6 +72,7 @@ struct NotePage {
     let notes: [Note]
     let page: Int
     let hasMore: Bool
+    var requiresAccountLogin = false
 }
 
 // MARK: - 从 JSONValue 映射（字段名按候选键兜底）

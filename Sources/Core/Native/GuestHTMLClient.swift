@@ -180,27 +180,30 @@ final class HybridBrowseAPI: XHSAPI {
         case .guest:
             return try await publicFeed()
         case .sessionUnavailable:
-            return try await publicPreview()
+            return try await publicPreview(requiresAccountLogin: true)
         case .account:
             do {
                 return try await accountClient.refreshFeed()
             } catch let error as APIError {
-                guard let code = error.responseCode, [401, 403, 406, -104].contains(code) else {
+                let requiresLogin = error.requiresBrowseReauthentication
+                guard requiresLogin || [403, 406, -104].contains(error.responseCode ?? 0) else {
                     throw error
                 }
-                return try await publicPreview()
+                return try await publicPreview(requiresAccountLogin: requiresLogin)
             }
         }
     }
 
-    private func publicPreview() async throws -> NotePage {
+    private func publicPreview(requiresAccountLogin: Bool) async throws -> NotePage {
         try Task.checkCancellation()
         do {
-            let page = try await publicFeed()
+            var page = try await publicFeed()
             guard !page.notes.isEmpty else { throw APIError.publicRecommendationUnavailable }
+            page.requiresAccountLogin = requiresAccountLogin
             return page
         } catch {
             try Task.checkCancellation()
+            if requiresAccountLogin { throw APIError.accountSessionUnavailable }
             throw APIError.publicRecommendationUnavailable
         }
     }

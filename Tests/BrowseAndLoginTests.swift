@@ -246,6 +246,48 @@ final class BrowseAndLoginTests: XCTestCase {
     }
 
     @MainActor
+    func testExpiredSearchSessionOffersLogin() async {
+        let account = BrowseTestAPI(search: { _, _ in
+            throw APIError.business(code: -100, message: nil)
+        })
+        let model = SearchViewModel()
+        model.keyword = "测试笔记"
+
+        await model.submit(repository: NoteRepository(api: account), telemetry: Telemetry(settings: AppSettings()))
+
+        XCTAssertTrue(model.requiresLogin)
+        XCTAssertTrue(model.searchUnavailable)
+        XCTAssertEqual(model.errorText, "浏览会话已失效，请重新登录。")
+    }
+
+    @MainActor
+    func testExpiredAccountFeedOffersLoginAndUsesAccountPagingAfterReauth() async {
+        var sessionExpired = true
+        let account = BrowseTestAPI(search: { _, page in
+            if sessionExpired { throw APIError.business(code: -100, message: nil) }
+            return NotePage(notes: [Self.note("account")], page: page, hasMore: true)
+        })
+        let guest = BrowseTestAPI(search: { _, page in
+            NotePage(notes: [Self.note("public")], page: page, hasMore: false)
+        })
+        let api = HybridBrowseAPI(accountClient: account, guestClient: guest, access: { .account })
+        let repository = NoteRepository(api: api)
+        let model = FeedViewModel()
+        let selection = Self.selection("推荐")
+
+        await model.load(selection, repository: repository, client: nil)
+        XCTAssertTrue(model.requiresAccountLogin)
+        XCTAssertTrue(model.notes.first?.isFromPublicFeed == true)
+        XCTAssertFalse(model.hasMore)
+
+        sessionExpired = false
+        await model.load(selection, repository: repository, client: nil, refreshing: true)
+        XCTAssertFalse(model.requiresAccountLogin)
+        XCTAssertEqual(model.notes.map(\.id), ["account"])
+        XCTAssertTrue(model.hasMore)
+    }
+
+    @MainActor
     func testAccountFeedDenialUsesLabeledPublicPreviewWithoutPaging() async throws {
         var accountAccepted = true
         var publicCalls = 0
