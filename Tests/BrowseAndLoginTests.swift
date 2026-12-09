@@ -159,10 +159,20 @@ final class BrowseAndLoginTests: XCTestCase {
 
         XCTAssertEqual(accountCalls, 1)
         XCTAssertEqual(guestCalls, 0)
+
+        let model = FeedViewModel()
+        await model.load(Self.selection("推荐"), repository: NoteRepository(api: api), client: nil)
+        XCTAssertEqual(model.accountFeedFailure?.message, "本机没有当前账号可用的浏览会话，请重新登录。")
+        XCTAssertEqual(model.accountFeedFailure?.requiresLogin, true)
+        XCTAssertEqual(model.notes.map(\.id), ["public"])
+        XCTAssertEqual(accountCalls, 1)
+        XCTAssertEqual(guestCalls, 1)
+
         access = .guest
         let publicPage = try? await api.refreshFeed()
         XCTAssertEqual(publicPage?.notes.map(\.id), ["public"])
-        XCTAssertEqual(guestCalls, 1)
+        XCTAssertNil(publicPage?.accountFeedFailure)
+        XCTAssertEqual(guestCalls, 2)
     }
 
     @MainActor
@@ -261,6 +271,36 @@ final class BrowseAndLoginTests: XCTestCase {
     }
 
     @MainActor
+    func testSearchDistinguishesTimeoutOfflineAndServiceError() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FailingBrowseURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = HTTPTransport(session: session)
+        let endpoint = try XCTUnwrap(URL(string: "https://example.test"))
+        let messages = [
+            ("timeout", "连接内容服务超时，请稍后重试。"),
+            ("offline", "设备当前未联网，请检查网络后重试。"),
+            ("unavailable", "内容服务暂时不可用（HTTP 503），请稍后重试。")
+        ]
+
+        for (path, expectedMessage) in messages {
+            let api = BrowseTestAPI(search: { _, _ in
+                _ = try await transport.get(endpoint.appendingPathComponent(path))
+                return Self.page([])
+            })
+            let model = SearchViewModel()
+            model.keyword = "测试笔记"
+
+            await model.submit(repository: NoteRepository(api: api), telemetry: Telemetry(settings: AppSettings()))
+
+            XCTAssertTrue(model.searchUnavailable, path)
+            XCTAssertFalse(model.requiresLogin, path)
+            XCTAssertEqual(model.errorText, expectedMessage, path)
+        }
+    }
+
+    @MainActor
     func testExpiredAccountFeedOffersLoginAndUsesAccountPagingAfterReauth() async {
         var sessionExpired = true
         let account = BrowseTestAPI(search: { _, page in
@@ -276,13 +316,14 @@ final class BrowseAndLoginTests: XCTestCase {
         let selection = Self.selection("推荐")
 
         await model.load(selection, repository: repository, client: nil)
-        XCTAssertTrue(model.requiresAccountLogin)
+        XCTAssertEqual(model.accountFeedFailure?.requiresLogin, true)
+        XCTAssertEqual(model.accountFeedFailure?.message, "浏览会话已失效，请重新登录。")
         XCTAssertTrue(model.notes.first?.isFromPublicFeed == true)
         XCTAssertFalse(model.hasMore)
 
         sessionExpired = false
         await model.load(selection, repository: repository, client: nil, refreshing: true)
-        XCTAssertFalse(model.requiresAccountLogin)
+        XCTAssertNil(model.accountFeedFailure)
         XCTAssertEqual(model.notes.map(\.id), ["account"])
         XCTAssertTrue(model.hasMore)
     }
@@ -306,13 +347,17 @@ final class BrowseAndLoginTests: XCTestCase {
         XCTAssertEqual(publicCalls, 0)
 
         accountAccepted = false
-        let page = try await api.refreshFeed()
+        let model = FeedViewModel()
+        let repository = NoteRepository(api: api)
+        await model.load(Self.selection("推荐"), repository: repository, client: nil)
 
-        XCTAssertEqual(page.notes.map(\.id), ["public"])
-        XCTAssertTrue(page.notes.allSatisfy(\.isFromPublicFeed))
-        XCTAssertFalse(page.hasMore)
+        XCTAssertEqual(model.notes.map(\.id), ["public"])
+        XCTAssertTrue(model.notes.allSatisfy(\.isFromPublicFeed))
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(model.accountFeedFailure?.message, "小红书拒绝了本次账号推荐请求（HTTP 406）。")
+        XCTAssertEqual(model.accountFeedFailure?.requiresLogin, false)
         XCTAssertEqual(publicCalls, 1)
-        let entry = InteractionEntry(note: try XCTUnwrap(page.notes.first))
+        let entry = InteractionEntry(note: try XCTUnwrap(model.notes.first))
         let encoded = try JSONEncoder().encode(entry)
         XCTAssertTrue(try JSONDecoder().decode(InteractionEntry.self, from: encoded).asNote.isFromPublicFeed)
         var olderEntry = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -384,4 +429,32 @@ private struct BrowseTestAPI: XHSAPI {
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {
         throw APIError.http(503)
     }
+}
+
+private final class FailingBrowseURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        switch url.lastPathComponent {
+        case "timeout":
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+        case "offline":
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        default:
+            guard let response = HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
 }

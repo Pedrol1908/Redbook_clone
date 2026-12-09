@@ -118,9 +118,7 @@ final class GuestHTMLClient: XHSAPI {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let html = String(data: data, encoding: .utf8) ?? ""
-        guard status < 400 else {
-            throw APIError.business(code: status, message: "游客页面 HTTP \(status)")
-        }
+        guard status < 400 else { throw APIError.http(status) }
         if html.contains("/website-login/captcha") || html.contains("login?redirectPath") {
             throw APIError.business(code: -1, message: "游客页面被要求验证，稍后重试或登录")
         }
@@ -180,31 +178,33 @@ final class HybridBrowseAPI: XHSAPI {
         case .guest:
             return try await publicFeed()
         case .sessionUnavailable:
-            return try await publicPreview(requiresAccountLogin: true)
+            return try await publicPreview(after: .accountSessionUnavailable)
         case .account:
             do {
                 return try await accountClient.refreshFeed()
             } catch let error as APIError {
-                let requiresLogin = error.requiresBrowseReauthentication
-                guard requiresLogin || [403, 406, -104].contains(error.responseCode ?? 0) else {
-                    throw error
-                }
-                return try await publicPreview(requiresAccountLogin: requiresLogin)
+                guard error.requiresBrowseLogin || error.isBrowseAccessDenied else { throw error }
+                return try await publicPreview(after: error)
             }
         }
     }
 
-    private func publicPreview(requiresAccountLogin: Bool) async throws -> NotePage {
+    private func publicPreview(after error: APIError) async throws -> NotePage {
+        let failure = BrowseFailure(
+            error,
+            fallback: "账号推荐暂不可用。",
+            accessDenied: "小红书拒绝了本次账号推荐请求"
+        )
+        let unavailable = APIError.publicRecommendationUnavailable(accountFailure: failure)
         try Task.checkCancellation()
         do {
             var page = try await publicFeed()
-            guard !page.notes.isEmpty else { throw APIError.publicRecommendationUnavailable }
-            page.requiresAccountLogin = requiresAccountLogin
+            guard !page.notes.isEmpty else { throw unavailable }
+            page.accountFeedFailure = failure
             return page
         } catch {
             try Task.checkCancellation()
-            if requiresAccountLogin { throw APIError.accountSessionUnavailable }
-            throw APIError.publicRecommendationUnavailable
+            throw unavailable
         }
     }
 

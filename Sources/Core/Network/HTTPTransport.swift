@@ -11,32 +11,29 @@ struct HTTPTransport {
     }()
 
     func get(_ url: URL, headers: [String: String] = [:], retries: Int = 1) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+
         var attempt = 0
-        var lastError: Error?
-        while attempt <= retries {
+        while true {
+            try Task.checkCancellation()
             do {
-                var request = URLRequest(url: url)
-                request.httpMethod = "GET"
-                for (field, value) in headers {
-                    request.setValue(value, forHTTPHeaderField: field)
-                }
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { return data }
-                if (200..<300).contains(http.statusCode) { return data }
-                if http.statusCode == 429 || http.statusCode >= 500 {
-                    lastError = APIError.http(http.statusCode)
-                    attempt += 1
-                    try await Task.sleep(nanoseconds: UInt64(300_000_000 * attempt))
-                    continue
-                }
-                throw APIError.http(http.statusCode)
-            } catch let error as APIError {
-                throw error
+                guard (200..<300).contains(http.statusCode) else { throw APIError.http(http.statusCode) }
+                return data
             } catch {
-                lastError = error
+                try Task.checkCancellation()
+                guard attempt < retries, (error as? URLError)?.code != .cancelled else { throw error }
                 attempt += 1
+                if case .http(let code)? = error as? APIError {
+                    guard code == 429 || (500..<600).contains(code) else { throw error }
+                    try await Task.sleep(for: .milliseconds(300 * attempt))
+                }
             }
         }
-        throw APIError.transport(lastError?.localizedDescription ?? "unknown")
     }
 }

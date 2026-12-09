@@ -15,15 +15,6 @@ struct FeedView: View {
 
     private var hasAccount: Bool { environment.account?.isLoggedIn == true }
 
-    private var needsAccountLogin: Bool {
-        model.requiresAccountLogin || environment.browseSessionNeedsLogin
-    }
-
-    private var publicFeedTitle: String {
-        if needsAccountLogin { return "账号需要重新登录 · 公开推荐" }
-        return hasAccount ? "账号推荐暂不可用 · 公开推荐" : "公开推荐"
-    }
-
     private var cityName: String {
         let raw = environment.account?.location ?? environment.account?.ipLocation ?? ""
         if raw.count >= 2 { return String(raw.suffix(2)) }
@@ -39,25 +30,19 @@ struct FeedView: View {
                             .scrollIndicators(.hidden)
                     }
                     if model.notes.first?.isFromPublicFeed == true {
-                        HStack {
-                            Text(publicFeedTitle)
-                                .foregroundStyle(Theme.Color.secondaryText)
-                            Spacer()
-                            if needsAccountLogin {
-                                Button("重新登录") { loginMode = .reauthenticate }
-                            } else if hasAccount {
-                                Button("重试账号推荐") { Task { await refresh() } }
-                                    .disabled(model.isLoading)
-                            }
-                        }
-                        .font(Theme.Typography.meta)
+                        publicFeedBanner
                     } else {
                         channelBar
-                    }
-                    if !model.notes.isEmpty, let failure = model.failure {
-                        Text(failure.message)
+                        if !model.notes.isEmpty, let failure = model.failure {
+                            HStack {
+                                Text(failure.message)
+                                    .foregroundStyle(Theme.Color.secondaryText)
+                                if failure.requiresLogin {
+                                    Button("重新登录") { loginMode = .reauthenticate }
+                                }
+                            }
                             .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
+                        }
                     }
                     content
                     if feedClient == nil, !model.visibleNotes.isEmpty {
@@ -132,6 +117,30 @@ struct FeedView: View {
                 }
             }
         }
+    }
+
+    private var publicFeedBanner: some View {
+        let failure = model.failure ?? model.accountFeedFailure
+        let needsLogin = failure?.requiresLogin == true || environment.browseSessionNeedsLogin
+        return HStack {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text("公开推荐")
+                if let failure {
+                    Text(failure.message)
+                } else if hasAccount {
+                    Text(needsLogin ? "浏览会话已失效。" : "账号推荐暂不可用。")
+                }
+            }
+            .foregroundStyle(Theme.Color.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if needsLogin {
+                Button("重新登录") { loginMode = .reauthenticate }
+            } else if hasAccount {
+                Button("重试账号推荐") { Task { await refresh() } }
+                    .disabled(model.isLoading)
+            }
+        }
+        .font(Theme.Typography.meta)
     }
 
     // MARK: - 频道

@@ -38,7 +38,7 @@ final class FeedViewModel {
     private(set) var isLoading = false
     private(set) var failure: BrowseFailure?
     private(set) var hasMore = false
-    private(set) var requiresAccountLogin = false
+    private(set) var accountFeedFailure: BrowseFailure?
     private(set) var isLoadingMore = false
     private(set) var paginationFailure: BrowseFailure?
     var channel: FeedChannel = .recommend
@@ -73,7 +73,7 @@ final class FeedViewModel {
             notes = []
             loadedSelection = nil
             hasMore = false
-            requiresAccountLogin = false
+            accountFeedFailure = nil
             nextPage = 2
         }
         activeSelection = selection
@@ -94,7 +94,7 @@ final class FeedViewModel {
             notes = result.notes.filter { seen.insert($0.id).inserted }
             loadedSelection = selection
             hasMore = client == nil && result.hasMore && !notes.isEmpty
-            requiresAccountLogin = result.requiresAccountLogin
+            accountFeedFailure = result.accountFeedFailure
             nextPage = 2
         } catch {
             guard requestID == id, !Task.isCancelled else { return }

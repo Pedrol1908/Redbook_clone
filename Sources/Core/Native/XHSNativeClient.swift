@@ -27,8 +27,6 @@ final class XHSNativeClient: XHSAPI {
     private let signer: XHSSigner
     private let cookieProvider: () async -> [HTTPCookie]
     private let session: URLSession
-    /// 最近一次失败原因，设置页自检会读
-    private(set) static var lastError: String = ""
 
     init(baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!, signer: XHSSigner, cookieProvider: @escaping () async -> [HTTPCookie]) {
         self.baseURL = baseURL
@@ -113,7 +111,7 @@ final class XHSNativeClient: XHSAPI {
         let items = data.first("items")?.arrayValue ?? []
         let card = items.first?.first("note_card", "noteCard") ?? items.first ?? data
         guard let detail = NoteDetail(json: card) else {
-            throw APIError.decoding("详情解析失败：\(Self.lastError)")
+            throw APIError.decoding("详情解析失败")
         }
         return detail
     }
@@ -178,8 +176,6 @@ final class XHSNativeClient: XHSAPI {
         } else {
             bodyData = nil
         }
-        let bodyString = bodyData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-
         let signed = try await signer.headers(for: XHSSignContext(path: path, method: method, body: bodyData))
 
         var request = URLRequest(url: url)
@@ -205,22 +201,13 @@ final class XHSNativeClient: XHSAPI {
         }
 
         let (data, response) = try await session.data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let text = String(data: data, encoding: .utf8) ?? ""
-        if code >= 400 {
-            // 406 基本等于「请求没带 a1 / 风控拒绝」，把 cookie 名与响应体一起带出来
-            let names = cookies.map { $0.name }.sorted().joined(separator: ",")
-            let detail = text.isEmpty ? "空响应" : String(text.prefix(200))
-            Self.lastError = "HTTP \(code) cookie=\(names) body=\(detail)"
-            throw APIError.business(code: code, message: "HTTP \(code)：\(detail)\n[cookie: \(names)]")
-        }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else { throw APIError.http(http.statusCode) }
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
-            Self.lastError = "返回不是 JSON：\(text.prefix(120))"
             throw APIError.decoding("原生接口返回不是 JSON")
         }
         if let businessCode = json.first("code")?.intValue, businessCode != 0 {
-            Self.lastError = "code \(businessCode)：\(json.first("msg", "message")?.stringValue ?? "")"
-            throw APIError.business(code: businessCode, message: json.first("msg", "message")?.stringValue)
+            throw APIError.business(code: businessCode, message: nil)
         }
         return json
     }

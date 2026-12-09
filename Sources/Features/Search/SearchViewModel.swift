@@ -135,22 +135,19 @@ final class SearchViewModel {
             }
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
-            let failure = BrowseFailure(error, fallback: "站内搜索暂不可用。")
+            let fallback: String
+            switch error as? APIError {
+            case .decoding?:
+                fallback = "搜索返回的数据暂时无法读取。"
+            case .business(let code, _)?:
+                fallback = "搜索服务返回错误（\(code)）。"
+            default:
+                fallback = "站内搜索暂不可用。"
+            }
+            let failure = BrowseFailure(error, fallback: fallback, accessDenied: "小红书拒绝了本次搜索请求")
             requiresLogin = failure.requiresLogin
             searchUnavailable = true
-            let apiError = error as? APIError
-            if case .decoding? = apiError {
-                errorText = "搜索返回的数据暂时无法读取。"
-            } else {
-                switch apiError?.responseCode {
-                case 403, 406, -104:
-                    errorText = "小红书暂未允许当前浏览会话执行搜索。"
-                case let code? where !failure.requiresLogin && code != 429:
-                    errorText = "搜索服务返回错误（\(code)）。"
-                default:
-                    errorText = failure.message
-                }
-            }
+            errorText = failure.message
         }
     }
 
