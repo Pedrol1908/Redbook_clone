@@ -9,10 +9,18 @@ protocol XHSAPI {
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage
     /// 下拉刷新：默认退化成重新拉首页
     func refreshFeed() async throws -> NotePage
+    /// 首页推荐流。cursor 为上一页返回的 cursor_score，首屏传 nil。
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage
 }
 
 extension XHSAPI {
     func refreshFeed() async throws -> NotePage {
-        try await searchNotes(keyword: "", page: 1)
+        try await homeFeed(cursor: nil, page: 1)
+    }
+
+    /// 默认实现：不支持 cursor 的数据源退化成"关键词为空的搜索"。
+    /// Fixture / 中转服务走这条，UI 不用改。
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
+        try await searchNotes(keyword: "", page: page)
     }
 }

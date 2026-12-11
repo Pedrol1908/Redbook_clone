@@ -29,4 +29,8 @@ enum XHSSignError: LocalizedError {
 
 enum SignatureFactory {
     static func native() -> XHSSigner { JSCSignerAdapter() }
+
+    /// 纯 Swift 签名：x-s 由 XhsSigner 现算，x-s-common 按 a1 缓存。
+    /// 已在真实接口验证（homefeed code = 0），无需 JavaScriptCore 常驻。
+    static func swiftNative() -> XHSSigner { SwiftSignerAdapter() }
 }

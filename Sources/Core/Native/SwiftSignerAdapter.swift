@@ -1,0 +1,69 @@
+import Foundation
+
+/// 纯 Swift 签名适配器：把 XhsSigner 接进 XHSSigner 契约。
+///
+/// 分工：
+///   - x-s / x-t：每次请求由纯 Swift 现算，不经过 JavaScriptCore
+///   - x-s-common：设备指纹，按 a1 稳定，首次从 JSCSigner 取一次后长期缓存
+///
+/// 之所以不整体替换 JSCSigner：x-s-common 依赖官方 fe 包里的指纹采集，
+/// 那部分用 JS 跑更省事，且只需算一次。
+struct SwiftSignerAdapter: XHSSigner {
+    var summary: String { "纯 Swift 签名（x-s 自算 / x-s-common 按 a1 缓存）" }
+
+    func headers(for context: XHSSignContext) async throws -> [String: String] {
+        let a1 = DeviceFingerprint.a1
+        var out: [String: String] = [:]
+
+        if context.method.uppercased() == "POST" {
+            let body = context.body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let sig = XhsSigner.sign(uri: context.path, body: body, a1: a1)
+            out["x-s"] = sig.xs
+            out["x-t"] = sig.xt
+        } else {
+            let sig = XhsSigner.sign(uri: context.path, query: [], a1: a1)
+            out["x-s"] = sig.xs
+            out["x-t"] = sig.xt
+        }
+
+        if let common = await XhsCommonStore.shared.value(for: a1) {
+            out["x-s-common"] = common
+        }
+        return out
+    }
+}
+
+/// x-s-common 缓存：它是设备指纹，不随时间变化，取一次即可复用。
+///
+/// 实测：把上一次的 x-s-common 配上全新的 x-s 仍然 code = 0。
+final class XhsCommonStore {
+    static let shared = XhsCommonStore()
+
+    private var cache: [String: String] = [:]
+    private let lock = NSLock()
+
+    func value(for a1: String) async -> String? {
+        lock.lock()
+        let hit = cache[a1]
+        lock.unlock()
+        if let hit { return hit }
+
+        guard let headers = try? await JSCSigner.shared.sign(
+                path: "/api/sns/web/v1/homefeed",
+                body: JSCSigner.homeFeedBody),
+              let common = headers["x-s-common"] ?? headers["X-s-common"] else {
+            return nil
+        }
+        lock.lock()
+        cache[a1] = common
+        lock.unlock()
+        return common
+    }
+
+    /// 网页登录时顺手拿到的 x-s-common 可以直接注入，省掉首次 JSC 调用。
+    func seed(a1: String, common: String) {
+        lock.lock()
+        cache[a1] = common
+        lock.unlock()
+    }
+}

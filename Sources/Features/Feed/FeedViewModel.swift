@@ -52,6 +52,8 @@ final class FeedViewModel {
     @ObservationIgnored private var requestID = UUID()
     @ObservationIgnored private var channelsVersion: Int?
     @ObservationIgnored private var nextPage = 2
+    /// 推荐流的分页游标；只有 cursor 型数据源会填，为空时自动退化成 page 翻页。
+    @ObservationIgnored private var feedCursor: String?
 
     private static let fallbackKeywords = ["推荐", "穿搭", "美食", "彩妆", "影视", "职场", "情感", "家居", "游戏", "旅行", "健身"]
 
@@ -75,6 +77,7 @@ final class FeedViewModel {
             hasMore = false
             accountFeedFailure = nil
             nextPage = 2
+            feedCursor = nil
         }
         activeSelection = selection
         isLoadingMore = false
@@ -96,6 +99,7 @@ final class FeedViewModel {
             hasMore = client == nil && result.hasMore && !notes.isEmpty
             accountFeedFailure = result.accountFeedFailure
             nextPage = 2
+            feedCursor = result.cursor
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
             failure = BrowseFailure(error, fallback: "暂时无法加载信息流，请重试。")
@@ -113,17 +117,24 @@ final class FeedViewModel {
         }
 
         do {
-            let result = try await repository.searchPage(keyword: selection.topic, page: requestedPage)
+            // 推荐频道优先走 cursor 型推荐流；拿不到 cursor 时自动退回 page 翻页。
+            let result: NotePage
+            if Self.usesCursorFeed(selection) {
+                result = try await repository.feedPage(cursor: feedCursor, page: requestedPage)
+            } else {
+                result = try await repository.searchPage(keyword: selection.topic, page: requestedPage)
+            }
             guard requestID == id, !Task.isCancelled else { return }
             var seen = Set(notes.map(\.id))
             let additions = result.notes.filter { seen.insert($0.id).inserted }
-            guard result.page == requestedPage, !additions.isEmpty else {
+            guard !additions.isEmpty else {
                 hasMore = false
                 return
             }
             notes.append(contentsOf: additions)
             nextPage += 1
             hasMore = result.hasMore
+            if let next = result.cursor { feedCursor = next }
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
             paginationFailure = BrowseFailure(error, fallback: "暂时无法加载更多内容。")
@@ -141,6 +152,11 @@ final class FeedViewModel {
     func hide(_ note: Note) {
         hidden.insert(note.id)
         Haptics.warning()
+    }
+
+    /// 只有「发现」首屏走 cursor 型推荐流；关注 / 同城 / 话题搜索仍按 page 翻。
+    private static func usesCursorFeed(_ selection: Selection) -> Bool {
+        selection.channel == .recommend && selection.topic == "推荐"
     }
 
     private func fetch(

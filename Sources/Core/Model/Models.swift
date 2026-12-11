@@ -72,6 +72,10 @@ struct NotePage {
     let notes: [Note]
     let page: Int
     let hasMore: Bool
+    /// 首页推荐流的分页游标（服务端返回的 cursor_score）。首屏为 nil。
+    /// 只有 cursor 型数据源（XHSNativeClient）会填；fixture / 中转服务保持 nil，
+    /// UI 因此可以统一用「cursor 优先、page 兜底」的翻页策略。
+    var cursor: String? = nil
     var accountFeedFailure: BrowseFailure? = nil
 }
 

@@ -49,7 +49,7 @@ final class NativeBrowseKernel: NativeKernel {
 
     func makeBrowseAPI() -> any XHSAPI {
         // native 内核固定用 JSC 签名：旧的抓包模板/伴生进程只适用于越狱机，留着会稳定 406。
-        let native = XHSNativeClient(signer: SignatureFactory.native(), cookieProvider: { [weak self] in
+        let native = XHSNativeClient(signer: SignatureFactory.swiftNative(), cookieProvider: { [weak self] in
             self?.cookies() ?? []
         })
         return HybridBrowseAPI(accountClient: native) { [weak self] in

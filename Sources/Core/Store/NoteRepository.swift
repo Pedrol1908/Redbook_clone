@@ -23,6 +23,12 @@ final class NoteRepository {
         try await api.refreshFeed()
     }
 
+    /// 首页翻页：cursor 传上一页的 cursor_score，首屏传 nil。
+    @MainActor
+    func feedPage(cursor: String?, page: Int) async throws -> NotePage {
+        try await api.homeFeed(cursor: cursor, page: page)
+    }
+
     @MainActor
     func detail(id: String) async throws -> NoteDetail {
         try await api.noteDetail(id: id)

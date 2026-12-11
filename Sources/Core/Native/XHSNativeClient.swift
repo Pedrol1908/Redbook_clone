@@ -35,32 +35,46 @@ final class XHSNativeClient: XHSAPI {
 
     // MARK: - XHSAPI
 
-    func searchNotes(keyword: String, page: Int) async throws -> NotePage {
-        let useFeed = keyword.isEmpty || keyword == "推荐"
-        let path = useFeed ? XHSEndpoints.homeFeed : XHSEndpoints.searchNotes
-        var payload: [String: Any] = [
+    /// 首页推荐流：首屏 cursor 传 nil，翻页把上一页返回的 cursor_score 原样带回。
+    /// 网页端固定 refresh_type = 1，翻页只靠 cursor_score + note_index 推进。
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
+        let json = try await post(path: XHSEndpoints.homeFeed, payload: [
+            "cursor_score": cursor ?? "",
             "num": 20,
-            "image_formats": ["jpg", "webp", "avif"]
-        ]
-        if useFeed {
-            payload["cursor_score"] = ""
-            payload["refresh_type"] = page > 1 ? 2 : 1
-            payload["note_index"] = (page - 1) * 20
-            payload["unread_begin_note_id"] = ""
-            payload["unread_end_note_id"] = ""
-            payload["unread_note_count"] = 0
-            payload["category"] = "homefeed_recommend"
-            payload["search_key"] = ""
-            payload["need_num"] = 20
-            payload["need_filter_image"] = false
-        } else {
-            payload["keyword"] = keyword
-            payload["page"] = page
-            payload["page_size"] = 20
-            payload["search_id"] = UUID().uuidString
-            payload["sort"] = "general"
-            payload["note_type"] = 0
+            "refresh_type": 1,
+            "note_index": max(page - 1, 0) * 20,
+            "unread_begin_note_id": "",
+            "unread_end_note_id": "",
+            "unread_note_count": 0,
+            "category": "homefeed_recommend",
+            "search_key": "",
+            "need_num": 20,
+            "image_formats": ["jpg", "webp", "avif"],
+            "need_filter_image": false
+        ])
+        let data = json.first("data") ?? json
+        let items = data.first("items")?.arrayValue ?? []
+        let notes = items.compactMap(Note.init(json:))
+        let next = data.first("cursor_score")?.stringValue ?? ""
+        return NotePage(notes: notes, page: page, hasMore: !next.isEmpty, cursor: next.isEmpty ? nil : next)
+    }
+
+    func searchNotes(keyword: String, page: Int) async throws -> NotePage {
+        // 首页走 cursor 版实现，别再借用"关键词为空的搜索"
+        if keyword.isEmpty || keyword == "推荐" {
+            return try await homeFeed(cursor: nil, page: page)
         }
+        let path = XHSEndpoints.searchNotes
+        let payload: [String: Any] = [
+            "num": 20,
+            "image_formats": ["jpg", "webp", "avif"],
+            "keyword": keyword,
+            "page": page,
+            "page_size": 20,
+            "search_id": UUID().uuidString,
+            "sort": "general",
+            "note_type": 0
+        ]
 
         let json = try await post(path: path, payload: payload)
         let data = json.first("data") ?? json

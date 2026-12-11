@@ -1,6 +1,6 @@
 
 import os, re, json, sys
-ROOT = r"D:/DSH wrokspace/Application/xhsclone"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "Sources")
 files = []
 for base, dirs, fs in os.walk(SRC):
