@@ -175,10 +175,24 @@ final class AppEnvironment {
     /// 不信任页面状态，也不信任「有 web_session 就算登录」——以服务端 guest 标记为准。
     @MainActor
     func verifyLoggedIn() async -> Bool {
-        var cookies = NativeSession.cookies(for: currentAccountId ?? AccountVault.current())
-        let web = await webBridge.cookieSnapshot()
-        let names = Set(cookies.map { $0.name })
-        cookies.append(contentsOf: web.filter { !names.contains($0.name) })
+        // 刚扫码/网页登录完，a1 与 web_session 都必须以网页里那份为准。
+        //
+        // 旧逻辑是「本地优先、网页只补缺失的名字」，于是本地残留的旧 a1 / web_session
+        // 会把网页刚拿到的那一套整体挡掉，验证时仍然用过期的会话去问 user/me，
+        // 服务端返回 -100 登录已过期 —— 用户看到的就是「明明确认了却说没确认」。
+        var cookies = await webBridge.cookieSnapshot()
+
+        // 网页里没有的字段（本地持久化的设备参数等）再从本地补齐
+        let webNames = Set(cookies.map { $0.name })
+        let local = NativeSession.cookies(for: currentAccountId ?? AccountVault.current())
+        cookies.append(contentsOf: local.filter { !webNames.contains($0.name) })
+
+        // 网页登录会带来新的 a1。签名身份必须跟着换，
+        // 否则「签名是一台设备、会话是另一台」，验证过不了。
+        if cookies.contains(where: { $0.name == "web_session" }) {
+            DeviceFingerprint.adopt(from: cookies)
+        }
+
         let login = XHSNativeLogin(signer: SignatureFactory.native())
         login.seed(cookies)
         return await login.isLoggedIn()

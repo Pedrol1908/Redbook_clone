@@ -4,7 +4,13 @@ import WebKit
 /// 承载 WKWebView 的容器（隐藏的官方页面宿主）。
 /// 所有对 WebKit 的调用都收敛到主线程：WKWebView / WKWebsiteDataStore 只能在主线程用。
 struct WebViewHost: UIViewRepresentable {
+    /// 官方登录/验证页按移动端渲染。
+    /// 桌面 UA 会让验证码组件（桌面版 JS + WebGL）在 iOS WebKit 里加载失败，
+    /// 表现就是「安全验证不弹出来」。
+    static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+
     let bridge: XHSWebBridge
+    var customUserAgent: String = XHSWebBridge.desktopUserAgent
     var onMount: (@MainActor () async -> Void)? = nil
 
     final class Coordinator {
@@ -22,7 +28,7 @@ struct WebViewHost: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = XHSWebBridge.desktopUserAgent
+        webView.customUserAgent = customUserAgent
         MainActor.assumeIsolated {
             bridge.attach(webView)
             if let onMount {

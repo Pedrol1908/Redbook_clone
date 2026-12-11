@@ -232,7 +232,7 @@ struct LoginView: View {
                         .font(Theme.Typography.meta)
                         .padding(.vertical, 6)
                 }
-                WebViewHost(bridge: bridge) {
+                WebViewHost(bridge: bridge, customUserAgent: WebViewHost.mobileUserAgent) {
                     await prepareOfficialPanel(panel)
                 }
                 .id(officialPageRevision)
