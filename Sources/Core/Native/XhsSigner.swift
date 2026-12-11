@@ -110,6 +110,34 @@ enum XhsSigner {
                          xt: String(Int(timestamp * 1000)))
     }
 
+    // MARK: - 自检
+
+    /// 固定向量自检：真机上一眼看出移植是否等价。
+    ///
+    /// 向量来源：参考实现在固定 seed / 时间戳下算出的结果，
+    /// 已与 Swift 实现逐字节比对过，任何一位不同都会在这里暴露。
+    static func selfTest() -> String {
+        let expected = "XYS_gRaKqMGsr9G2UBgYvD0idn4s8xChR85V7KjxYGYH2jnp7I4dEYmmM/+JI/3QyY5OuXz9bdNHg0hju8n+NXrzSz3Fm2ihNU1QwHH1Vu9AEg61Kddh+mDA0JHKXS0pUET15+MCnpsRzRJPUaT3l2nKSndVZlciE0JRIk0OHNRRTMc1cDjb4d0EEXXg6cPmG2d3"
+        let signature = sign(uri: "/api/sns/web/v1/homefeed",
+                             body: #"{"cursor_score":"","num":18}"#,
+                             a1: "1a2309ea0e9tnzww4jpl1ta78whsw7onkhtxaiksp50000258239",
+                             timestamp: 1_797_000_000,
+                             entropy: Entropy(seed: 0x1234_5678,
+                                              timeOffset: 30,
+                                              sequence: 20,
+                                              windowProps: 1100))
+        if signature.xs == expected {
+            return "PASS  x-s 与参考实现一致（\(expected.count) 字符）"
+        }
+        let actual = Array(signature.xs)
+        let want = Array(expected)
+        var index = 0
+        while index < min(actual.count, want.count), actual[index] == want[index] {
+            index += 1
+        }
+        return "FAIL  首个差异在第 \(index) 位（长度 \(actual.count) vs \(want.count)）"
+    }
+
     // MARK: - 载荷
 
     private static func buildPayload(digest: String,

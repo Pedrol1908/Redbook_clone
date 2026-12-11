@@ -26,10 +26,32 @@ struct SwiftSignerAdapter: XHSSigner {
             out["x-t"] = sig.xt
         }
 
-        if let common = await XhsCommonStore.shared.value(for: a1) {
+        let common = await XhsCommonStore.shared.value(for: a1)
+        if let common {
             out["x-s-common"] = common
         }
+        SignTrace.record("\(context.method) \(context.path) body=\(context.body?.count ?? 0)B x-s=\(out["x-s"]?.count ?? 0)字 common=\(common?.count ?? 0)字 a1=\(a1.suffix(6))")
         return out
+    }
+}
+
+/// 最近几次签名的现场，供设置页自检读取。
+/// 406 这类错误只能在真机上复现，把「签的是什么、签出来多长」带回来最有价值。
+enum SignTrace {
+    private static let lock = NSLock()
+    private static var entries: [String] = []
+
+    static func record(_ line: String) {
+        lock.lock()
+        entries.append(line)
+        if entries.count > 5 { entries.removeFirst() }
+        lock.unlock()
+    }
+
+    static var dump: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
     }
 }
 

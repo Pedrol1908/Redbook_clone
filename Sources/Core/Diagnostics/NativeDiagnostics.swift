@@ -44,6 +44,11 @@ enum NativeDiagnostics {
         lines.append("有 web_session=\(names.contains("web_session") ? "是" : "否 ← 没登录态，homefeed 必然 406")")
         lines.append("")
 
+        lines.append("== 纯 Swift 签名自检 ==")
+        lines.append(XhsSigner.selfTest())
+        for entry in SignTrace.dump { lines.append("  \(entry)") }
+        lines.append("")
+
         lines.append("== 接口 ==")
         for probe in probes {
             lines.append(await run(probe, cookies: cookies))
