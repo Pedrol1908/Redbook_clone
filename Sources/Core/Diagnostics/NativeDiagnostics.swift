@@ -49,20 +49,35 @@ enum NativeDiagnostics {
         for entry in SignTrace.dump { lines.append("  \(entry)") }
         lines.append("")
 
-        lines.append("== 接口 ==")
+        lines.append("== 接口（纯 Swift 签名）==")
         for probe in probes {
             lines.append(await run(probe, cookies: cookies))
         }
+
+        // 同一份 body、同一套 cookie，换签名器再打一次 homefeed。
+        // 两个结果不一样就说明是签名器的问题；一样就说明问题不在签名。
+        if let feed = probes.first(where: { $0.name == "homefeed" }) {
+            lines.append("")
+            lines.append("== homefeed 双签名器对照 ==")
+            lines.append(await run(feed, cookies: cookies, signer: SignatureFactory.swiftNative(), tag: "swift"))
+            lines.append(await run(feed, cookies: cookies, signer: SignatureFactory.native(), tag: "jsc"))
+        }
         lines.append("")
         lines.append("== 签名引擎 ==")
-        lines.append(SignatureFactory.native().summary)
+        lines.append("内核在用：" + SignatureFactory.swiftNative().summary)
+        lines.append("对照：" + SignatureFactory.native().summary)
         return lines.joined(separator: "\n")
     }
 
-    private static func run(_ probe: Probe, cookies: [HTTPCookie]) async -> String {
+    private static func run(
+        _ probe: Probe,
+        cookies: [HTTPCookie],
+        signer: any XHSSigner = SignatureFactory.swiftNative(),
+        tag: String = "swift"
+    ) async -> String {
         let bodyData = probe.body.flatMap { $0.data(using: .utf8) }
         do {
-            let headers = try await SignatureFactory.native()
+            let headers = try await signer
                 .headers(for: XHSSignContext(path: probe.path, method: probe.method, body: bodyData))
             guard let url = URL(string: "https://edith.xiaohongshu.com" + probe.path) else {
                 return "\(probe.name)：URL 拼不出来"
@@ -88,7 +103,7 @@ enum NativeDiagnostics {
             let (data, response) = try await URLSession(configuration: config).data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let text = String(data: data, encoding: .utf8) ?? ""
-            return "\(probe.name)：HTTP \(status)  \(String(text.prefix(200)))"
+            return "[\(tag)] \(probe.name)：HTTP \(status)  \(String(text.prefix(160)))"
         } catch {
             return "\(probe.name)：请求没发出去 —— \(error.localizedDescription)"
         }

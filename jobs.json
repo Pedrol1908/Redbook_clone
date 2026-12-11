@@ -2,20 +2,20 @@
   "total_count": 1,
   "jobs": [
     {
-      "id": 149883145981,
-      "run_id": 48755898768,
+      "id": 149894929653,
+      "run_id": 48759334303,
       "workflow_name": "Build unsigned IPA",
       "head_branch": "codex/liquid-glass-browse-ui",
-      "run_url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/actions/runs/48755898768",
+      "run_url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/actions/runs/48759334303",
       "run_attempt": 1,
-      "node_id": "CR_kwDOWFNxlc8AAAAi5btO_Q",
-      "head_sha": "5b04a9b9894a87797181b9d438f50894335fd342",
-      "url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/actions/jobs/149883145981",
-      "html_url": "https://github.com/Pedrol1908/Redbook_clone/actions/runs/48755898768/job/149883145981",
+      "node_id": "CR_kwDOWFNxlc8AAAAi5m8c9Q",
+      "head_sha": "c2376441c0debfd2309cc057ece4b3118fc63ce6",
+      "url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/actions/jobs/149894929653",
+      "html_url": "https://github.com/Pedrol1908/Redbook_clone/actions/runs/48759334303/job/149894929653",
       "status": "in_progress",
       "conclusion": null,
-      "created_at": "2026-12-11T09:37:56Z",
-      "started_at": "2026-12-11T09:37:59Z",
+      "created_at": "2026-12-11T09:59:37Z",
+      "started_at": "2026-12-11T09:59:51Z",
       "completed_at": null,
       "name": "build",
       "steps": [
@@ -24,63 +24,63 @@
           "status": "completed",
           "conclusion": "success",
           "number": 1,
-          "started_at": "2026-12-11T09:38:01Z",
-          "completed_at": "2026-12-11T09:38:02Z"
+          "started_at": "2026-12-11T09:59:52Z",
+          "completed_at": "2026-12-11T09:59:54Z"
         },
         {
           "name": "Run actions/checkout@v4",
           "status": "completed",
           "conclusion": "success",
           "number": 2,
-          "started_at": "2026-12-11T09:38:02Z",
-          "completed_at": "2026-12-11T09:38:05Z"
+          "started_at": "2026-12-11T09:59:54Z",
+          "completed_at": "2026-12-11T09:59:57Z"
         },
         {
           "name": "Stamp build commit",
           "status": "completed",
           "conclusion": "success",
           "number": 3,
-          "started_at": "2026-12-11T09:38:05Z",
-          "completed_at": "2026-12-11T09:38:05Z"
+          "started_at": "2026-12-11T09:59:57Z",
+          "completed_at": "2026-12-11T09:59:58Z"
         },
         {
           "name": "Select newest Xcode",
           "status": "completed",
           "conclusion": "success",
           "number": 4,
-          "started_at": "2026-12-11T09:38:05Z",
-          "completed_at": "2026-12-11T09:38:09Z"
+          "started_at": "2026-12-11T09:59:58Z",
+          "completed_at": "2026-12-11T10:00:02Z"
         },
         {
           "name": "Install XcodeGen",
           "status": "completed",
           "conclusion": "success",
           "number": 5,
-          "started_at": "2026-12-11T09:38:09Z",
-          "completed_at": "2026-12-11T09:38:18Z"
+          "started_at": "2026-12-11T10:00:02Z",
+          "completed_at": "2026-12-11T10:00:13Z"
         },
         {
           "name": "Generate project",
           "status": "completed",
           "conclusion": "success",
           "number": 6,
-          "started_at": "2026-12-11T09:38:18Z",
-          "completed_at": "2026-12-11T09:38:18Z"
+          "started_at": "2026-12-11T10:00:13Z",
+          "completed_at": "2026-12-11T10:00:14Z"
         },
         {
           "name": "Simulator smoke test (detail page + tabs)",
-          "status": "completed",
-          "conclusion": "success",
+          "status": "in_progress",
+          "conclusion": null,
           "number": 7,
-          "started_at": "2026-12-11T09:38:18Z",
-          "completed_at": "2026-12-11T09:48:03Z"
+          "started_at": "2026-12-11T10:00:14Z",
+          "completed_at": null
         },
         {
           "name": "Build (unsigned)",
-          "status": "in_progress",
+          "status": "pending",
           "conclusion": null,
           "number": 8,
-          "started_at": "2026-12-11T09:48:03Z",
+          "started_at": null,
           "completed_at": null
         },
         {
@@ -108,12 +108,12 @@
           "completed_at": null
         }
       ],
-      "check_run_url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/check-runs/149883145981",
+      "check_run_url": "https://api.github.com/repos/Pedrol1908/Redbook_clone/check-runs/149894929653",
       "labels": [
         "macos-26"
       ],
-      "runner_id": 1000000154,
-      "runner_name": "GitHub Actions 1000000154",
+      "runner_id": 1000000156,
+      "runner_name": "GitHub Actions 1000000156",
       "runner_group_id": 0,
       "runner_group_name": "GitHub Actions"
     }
