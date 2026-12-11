@@ -82,13 +82,15 @@ final class XHSCloneUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["官方验证面板"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["手机号登录"].exists)
+        XCTAssertTrue(app.buttons["完成"].exists)
         app.buttons["返回手机号表单"].tap()
         XCTAssertTrue(phone.waitForExistence(timeout: 10))
 
         app.buttons["切换到扫码登录"].tap()
-        XCTAssertTrue(app.staticTexts["官方扫码面板"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["扫码登录"].exists)
-        XCTAssertTrue(app.buttons["完成"].exists)
+        XCTAssertTrue(app.staticTexts["扫码登录"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["当前为样例模式"].exists)
+        XCTAssertFalse(app.buttons["完成"].exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
         app.buttons["返回手机号表单"].tap()
         XCTAssertTrue(phone.waitForExistence(timeout: 10))
     }

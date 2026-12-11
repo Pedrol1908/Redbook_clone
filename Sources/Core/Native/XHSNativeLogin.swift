@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-/// 原生手机号登录结果。
+/// 两种原生登录方式共用同一个账号保存入口。
 struct NativeLoginResult {
     let account: XHSAccount
     let cookies: [HTTPCookie]
@@ -38,6 +38,70 @@ final class XHSNativeLogin {
     }
 
     // MARK: - 公开步骤
+
+    struct QRCode {
+        let qrID: String
+        let code: String
+        let url: String
+    }
+
+    enum QRStatus {
+        case waiting, scanned, confirmed, expired
+    }
+
+    func createQRCode() async throws -> QRCode {
+        // 每次换码都从本机设备身份开始，避免把上一张码的会话当作本次确认。
+        jar.removeAll()
+        let (json, _) = try await send(
+            path: "/api/sns/web/v1/login/qrcode/create", method: "POST", body: ["qr_type": 1]
+        )
+        guard success(json) else { throw loginError(json, fallback: "创建二维码失败") }
+        guard let data = json["data"],
+              case let .string(id)? = data["qr_id"], !id.isEmpty,
+              id.utf8.allSatisfy({ (48...57).contains($0) }),
+              case let .string(code)? = data["code"], code.utf8.count == 6,
+              code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              case let .string(url)? = data["url"],
+              let components = URLComponents(string: url),
+              components.scheme == "https", components.host == "www.xiaohongshu.com",
+              components.path == "/mobile/login" else {
+            throw APIError.decoding("创建接口返回的二维码资料不完整")
+        }
+        return QRCode(qrID: id, code: code, url: url)
+    }
+
+    func pollQRCode(_ qr: QRCode) async throws -> QRStatus {
+        let json: JSONValue
+        let responseCookies: [HTTPCookie]
+        do {
+            (json, responseCookies) = try await send(
+                path: "/api/sns/web/v1/login/qrcode/status", method: "GET",
+                query: [("qr_id", qr.qrID), ("code", qr.code)]
+            )
+        } catch let error as APIError where error.responseCode == 471 {
+            return .expired
+        }
+        guard success(json) else { throw loginError(json, fallback: "查询扫码状态失败") }
+        switch json["data"]?["code_status"]?.intValue {
+        case 0: return .waiting
+        case 3: return .expired
+        case 1, 2:
+            // 中间状态的含义未确定，等本次会话凭据到账后再向 user/me 核实账号。
+            guard let cookie = responseCookies.last(where: { $0.name == "web_session" }), !cookie.value.isEmpty,
+                  (cookie.expiresDate ?? .distantFuture) > .now else { return .scanned }
+            return .confirmed
+        default: throw APIError.decoding("无法识别扫码状态")
+        }
+    }
+
+    func finishQRLogin() async throws -> NativeLoginResult {
+        try await activate()
+        try Task.checkCancellation()
+        let account = try await currentUser()
+        return NativeLoginResult(
+            account: account, cookies: allCookies(), session: "", ssk: "", profileLoaded: account.isLoggedIn
+        )
+    }
 
     func sendCode(phone: String, zone: String = "86") async throws -> String {
         let (json, _) = try await send(
@@ -207,7 +271,7 @@ final class XHSNativeLogin {
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         let text = String(data: data, encoding: .utf8) ?? ""
-        mergeResponseCookies(http, url: url)
+        let responseCookies = mergeResponseCookies(http, url: url)
 
         let hasA1 = requestCookies.contains { $0.name == "a1" }
         let cookieNames = requestCookies.map { $0.name }.sorted().joined(separator: ",")
@@ -227,12 +291,13 @@ final class XHSNativeLogin {
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
             throw APIError.decoding("登录接口返回不是 JSON：\(String(text.prefix(200)))")
         }
-        return (json, allCookies())
+        return (json, responseCookies)
     }
 
     /// 手工解析 Set-Cookie。多个 Set-Cookie 在 allHeaderFields 里会被合并，这里按 "路径;" 边界拆。
-    private func mergeResponseCookies(_ response: HTTPURLResponse?, url: URL) {
-        guard let response else { return }
+    private func mergeResponseCookies(_ response: HTTPURLResponse?, url: URL) -> [HTTPCookie] {
+        guard let response else { return [] }
+        var received: [HTTPCookie] = []
         var raw: [String] = []
         for (key, value) in response.allHeaderFields {
             guard let k = key as? String, k.lowercased() == "set-cookie", let v = value as? String else { continue }
@@ -242,9 +307,11 @@ final class XHSNativeLogin {
             for part in Self.splitSetCookie(chunk) {
                 if let cookie = HTTPCookie(properties: Self.parseSetCookie(part, url: url)) {
                     put(cookie)
+                    received.append(cookie)
                 }
             }
         }
+        return received
     }
 
     /// 把 "a=1; Path=/, b=2; Path=/" 拆成两条

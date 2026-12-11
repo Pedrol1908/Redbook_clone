@@ -35,16 +35,22 @@ struct LoginView: View {
                 Spacer()
                 ProgressView("正在准备重新登录…")
                 Spacer()
-            } else if let panel = model.officialPanel {
-                officialLoginPanel(panel)
+            } else if model.officialPanel == .scan {
+                if usesFixtures {
+                    fixturePanel
+                } else {
+                    NativeQRLoginView()
+                }
+            } else if model.officialPanel == .phone {
+                officialPhonePanel
             } else {
                 phoneForm
             }
         }
         .background(Color(.systemBackground))
         .onChange(of: model.officialPanel) { _, panel in
-            bridge.userFacingActive = panel != nil && !usesFixtures
-            openingOfficialPanel = panel != nil && !usesFixtures
+            bridge.userFacingActive = panel == .phone && !usesFixtures
+            openingOfficialPanel = panel == .phone && !usesFixtures
         }
         .onDisappear {
             bridge.userFacingActive = false
@@ -190,10 +196,20 @@ struct LoginView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private func officialLoginPanel(_ panel: LoginViewModel.OfficialPanel) -> some View {
+    private var fixturePanel: some View {
+        VStack {
+            Spacer()
+            Text("当前为样例模式")
+                .font(Theme.Typography.meta)
+                .foregroundStyle(Theme.Color.secondaryText)
+            Spacer()
+        }
+    }
+
+    private var officialPhonePanel: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(panel == .scan ? "官方扫码面板" : "官方验证面板")
+                Text("官方验证面板")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                 Spacer()
@@ -214,15 +230,9 @@ struct LoginView: View {
             }
 
             if usesFixtures {
-                Spacer()
-                Text("当前为样例模式")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-                Spacer()
+                fixturePanel
             } else {
-                Text(panel == .scan
-                     ? "在下方选择扫码登录，扫码后点「完成」。"
-                     : "在下方完成官方验证，再点「完成」。")
+                Text("在下方完成官方验证，再点「完成」。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,7 +243,7 @@ struct LoginView: View {
                         .padding(.vertical, 6)
                 }
                 WebViewHost(bridge: bridge, customUserAgent: WebViewHost.mobileUserAgent) {
-                    await prepareOfficialPanel(panel)
+                    await prepareOfficialPhonePanel()
                 }
                 .id(officialPageRevision)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -250,7 +260,7 @@ struct LoginView: View {
             .padding(.vertical, 8)
     }
 
-    private func prepareOfficialPanel(_ panel: LoginViewModel.OfficialPanel) async {
+    private func prepareOfficialPhonePanel() async {
         openingOfficialPanel = true
         model.errorText = nil
         defer {
@@ -258,10 +268,8 @@ struct LoginView: View {
         }
 
         let opened = await bridge.openLoginModal()
-        guard !Task.isCancelled, model.officialPanel == panel else { return }
-        if opened {
-            if panel == .scan { await bridge.switchToQRCodeTab() }
-        } else {
+        guard !Task.isCancelled, model.officialPanel == .phone else { return }
+        if !opened {
             model.errorText = "请在下方官方页面点「登录」。页面加载失败时可点「重载」。"
         }
     }
