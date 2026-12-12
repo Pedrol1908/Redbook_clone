@@ -38,8 +38,8 @@ final class XHSNativeClient: XHSAPI {
 
     /// 首页推荐流：首屏 cursor 传 nil，翻页把上一页返回的 cursor_score 原样带回。
     /// 网页端固定 refresh_type = 1，翻页只靠 cursor_score + note_index 推进。
-    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
-        let json = try await post(path: XHSEndpoints.homeFeed, payload: [
+    static func homeFeedPayload(cursor: String?, page: Int) -> [String: Any] {
+        [
             "cursor_score": cursor ?? "",
             "num": 20,
             "refresh_type": 1,
@@ -52,7 +52,11 @@ final class XHSNativeClient: XHSAPI {
             "need_num": 20,
             "image_formats": ["jpg", "webp", "avif"],
             "need_filter_image": false
-        ])
+        ]
+    }
+
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
+        let json = try await post(path: XHSEndpoints.homeFeed, payload: Self.homeFeedPayload(cursor: cursor, page: page))
         let data = json.first("data") ?? json
         guard let items = data.first("items")?.arrayValue else { throw APIError.decoding("账号推荐列表缺失") }
         let notes = try Self.decodeNotes(items)

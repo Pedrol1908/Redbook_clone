@@ -12,6 +12,36 @@ final class NativeLoginAndFeedTests: XCTestCase {
         XHSNativeLogin(baseURL: URL(string: "https://\(host).test")!, signer: RequestWitness(), configuration: configuration)
     }
 
+    func testCommonHeaderLookupIsCaseInsensitive() {
+        for key in ["X-S-Common", "X-s-common", "x-s-common", "x-S-COMMON"] {
+            XCTAssertEqual(XhsCommonStore.commonHeader(in: [key: "header-value"]), "header-value")
+        }
+        XCTAssertNil(XhsCommonStore.commonHeader(in: ["X-S-Common": ""]))
+        XCTAssertNil(XhsCommonStore.commonHeader(in: ["X-s": "unrelated"]))
+    }
+
+    func testProductionLoginAndFeedAdaptersDeliverHeadersToURLSession() async throws {
+        let base = try XCTUnwrap(URL(string: "https://phone.test"))
+        let login = XHSNativeLogin(baseURL: base, configuration: configuration)
+        _ = try await login.sendCode(phone: "13800000000")
+        let result = try await login.login(phone: "13800000000", code: "000123")
+        let feed = XHSNativeClient(
+            baseURL: base, signer: SignatureFactory.swiftNative(), configuration: configuration,
+            cookieProvider: { result.cookies }
+        )
+        let first = try await feed.homeFeed(cursor: nil, page: 1)
+        XCTAssertEqual(first.notes.first?.id, "first")
+        XCTAssertFalse(SignTrace.dump.contains { $0.contains("13800000000") || $0.contains("code=000123") })
+    }
+
+    func testSummaryCountsFinalHeadersWithoutExposingSensitiveDetails() {
+        var request = URLRequest(url: URL(string: "https://summary.test/status?code=000123")!)
+        request.setValue("private", forHTTPHeaderField: "X-s")
+        request.setValue("sensitive", forHTTPHeaderField: "X-S-Common")
+        request.setValue("web_session=secret", forHTTPHeaderField: "Cookie")
+        XCTAssertEqual(NativeDiagnostics.requestSummary(request), "body=0B x-s=7B common=9B")
+    }
+
     func testCreateQRCodeUsesLoginClientWithoutOldAccount() async throws {
         let login = XHSNativeLogin(baseURL: URL(string: "https://qr.test")!, configuration: configuration)
         let old = try XCTUnwrap(HTTPCookie(properties: [
@@ -117,6 +147,7 @@ private final class LoginAndFeedProtocol: URLProtocol {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test-Body"), body?.base64EncodedString() ?? "empty")
             } else {
                 XCTAssertFalse((request.value(forHTTPHeaderField: "X-s") ?? "").isEmpty)
+                XCTAssertFalse((request.value(forHTTPHeaderField: "X-S-Common") ?? "").isEmpty, url.path)
             }
             let json = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) }
             let cookies = request.value(forHTTPHeaderField: "Cookie") ?? ""

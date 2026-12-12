@@ -64,6 +64,13 @@ final class XhsCommonStore {
     private var cache: [String: String] = [:]
     private let lock = NSLock()
 
+    static func commonHeader(in headers: [String: String]) -> String? {
+        // HTTP 字段名不区分大小写，但 JS 返回的是普通字典。
+        headers.first {
+            $0.key.caseInsensitiveCompare("x-s-common") == .orderedSame && !$0.value.isEmpty
+        }?.value
+    }
+
     func value(for a1: String) async -> String? {
         lock.lock()
         let hit = cache[a1]
@@ -73,7 +80,7 @@ final class XhsCommonStore {
         guard let headers = try? await JSCSigner.shared.sign(
                 path: "/api/sns/web/v1/homefeed",
                 body: JSCSigner.homeFeedBody),
-              let common = headers["x-s-common"] ?? headers["X-s-common"] else {
+              let common = Self.commonHeader(in: headers) else {
             return nil
         }
         lock.lock()

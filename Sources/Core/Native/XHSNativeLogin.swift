@@ -14,6 +14,7 @@ struct NativeLoginResult {
 final class XHSNativeLogin {
     private let baseURL: URL
     private let signer: XHSSigner
+    private let querySigner: XHSSigner
     private let session: URLSession
     /// 手工 cookie jar（登录过程中的会话 cookie）
     private var jar: [String: HTTPCookie] = [:]
@@ -21,11 +22,13 @@ final class XHSNativeLogin {
 
     init(
         baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!,
-        signer: XHSSigner = SignatureFactory.native(),
+        signer: XHSSigner? = nil,
         configuration: URLSessionConfiguration = .ephemeral
     ) {
         self.baseURL = baseURL
-        self.signer = signer
+        self.signer = signer ?? SignatureFactory.swiftNative()
+        // 短信和轮询的查询串带有一次性凭据，沿用不记录请求路径的登录适配器。
+        self.querySigner = signer ?? SignatureFactory.native()
         self.session = NativeSession.makeSession(configuration: configuration)
     }
 
@@ -209,15 +212,16 @@ final class XHSNativeLogin {
         }
         let request = try await NativeSession.request(
             baseURL: baseURL, path: path, method: method, query: query,
-            body: body, cookies: allCookies(), signer: signer
+            body: body, cookies: allCookies(), signer: query.isEmpty ? signer : querySigner
         )
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, let url = request.url else { throw URLError(.badServerResponse) }
-        // 查询串和响应体含有验证码、手机号或登录凭据，诊断只记录阶段和结果。
-        SignTrace.record("\(lastStep) HTTP \(http.statusCode)")
+        let decoded = try? JSONDecoder().decode(JSONValue.self, from: data)
+        let code = decoded?["code"]?.intValue.map { String($0) } ?? "未知"
+        SignTrace.record("\(lastStep) HTTP \(http.statusCode) code=\(code) \(NativeDiagnostics.requestSummary(request))")
         guard (200..<300).contains(http.statusCode) else { throw APIError.http(http.statusCode) }
-        guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+        guard let json = decoded else {
             throw APIError.decoding("登录接口响应格式异常")
         }
         return (json, mergeResponseCookies(http, url: url))
