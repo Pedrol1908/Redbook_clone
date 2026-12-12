@@ -157,6 +157,17 @@ final class WebsiteAccountTests: XCTestCase {
         XCTAssertTrue(model.hasMore)
     }
 
+    func testCountUnitsAreNotPartOfTheDecimalNumber() {
+        XCTAssertEqual(CountParser.parse("1.2万"), 12_000)
+        XCTAssertEqual(CountParser.parse("1.5万"), 15_000)
+        XCTAssertEqual(CountParser.parse("3.6千"), 3_600)
+        XCTAssertEqual(CountParser.parse("2.5亿"), 250_000_000)
+        XCTAssertEqual(CountParser.parse("１．２萬"), 12_000)
+        XCTAssertEqual(CountParser.parse("1,234"), 1_234)
+        XCTAssertEqual(CountParser.parse("0"), 0)
+        XCTAssertEqual(CountParser.parse("赞"), 0)
+    }
+
     func testUnchangedOrMissingReactionIsNotSuccess() throws {
         XCTAssertThrowsError(try WebViewClient.parseInteraction("{}"))
         XCTAssertThrowsError(try WebViewClient.parseInteraction(#"{"ok":true,"changed":false,"state":{"liked":true,"collected":false}}"#))

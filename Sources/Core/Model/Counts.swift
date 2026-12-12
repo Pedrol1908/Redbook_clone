@@ -11,12 +11,13 @@ enum CountParser {
         var digits = ""
         var dot = false
         for ch in text {
-            if ch.isNumber {
-                digits.append(ch)
+            // 「万、千、亿」也满足 isNumber，会混入数字串导致 Double 解析失败。
+            if let digit = ch.wholeNumberValue, (0...9).contains(digit) {
+                digits += String(digit)
                 continue
             }
-            if ch == ".", !dot {
-                digits.append(ch)
+            if (ch == "." || ch == "．"), !dot {
+                digits.append(".")
                 dot = true
                 continue
             }
@@ -26,14 +27,14 @@ enum CountParser {
 
         let lower = text.lowercased()
         let scaled: Double
-        if text.contains("亿") { scaled = value * 100_000_000 }
-        else if text.contains("万") || lower.contains("w") { scaled = value * 10_000 }
+        if text.contains("亿") || text.contains("億") { scaled = value * 100_000_000 }
+        else if text.contains("万") || text.contains("萬") || lower.contains("w") { scaled = value * 10_000 }
         else if text.contains("千") || lower.contains("k") { scaled = value * 1_000 }
         else { scaled = value }
 
         // 越界不能直接 Int()，会 trap
         guard scaled >= -9.2e18, scaled <= 9.2e18 else { return 0 }
-        return Int(scaled)
+        return Int(scaled.rounded())
     }
 
     static func parse(_ value: JSONValue?) -> Int {
