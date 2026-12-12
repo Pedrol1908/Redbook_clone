@@ -20,15 +20,16 @@ final class XHSNativeClient: XHSAPI {
     private let cookieProvider: () async -> [HTTPCookie]
     private let session: URLSession
 
-    init(baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!, signer: XHSSigner, cookieProvider: @escaping () async -> [HTTPCookie]) {
+    init(
+        baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!,
+        signer: XHSSigner,
+        configuration: URLSessionConfiguration = .ephemeral,
+        cookieProvider: @escaping () async -> [HTTPCookie]
+    ) {
         self.baseURL = baseURL
         self.signer = signer
         self.cookieProvider = cookieProvider
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.httpShouldSetCookies = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: config)
+        self.session = NativeSession.makeSession(configuration: configuration)
     }
 
     var signerSummary: String { signer.summary }
@@ -53,10 +54,11 @@ final class XHSNativeClient: XHSAPI {
             "need_filter_image": false
         ])
         let data = json.first("data") ?? json
-        let items = data.first("items")?.arrayValue ?? []
-        let notes = items.compactMap(Note.init(json:))
-        let next = data.first("cursor_score")?.stringValue ?? ""
-        return NotePage(notes: notes, page: page, hasMore: !next.isEmpty, cursor: next.isEmpty ? nil : next)
+        guard let items = data.first("items")?.arrayValue else { throw APIError.decoding("账号推荐列表缺失") }
+        let notes = try Self.decodeNotes(items)
+        let next = data.first("cursor_score", "cursorScore")?.stringValue ?? ""
+        let hasMore = !notes.isEmpty && !next.isEmpty && next != cursor && data.first("has_more", "hasMore")?.boolValue != false
+        return NotePage(notes: notes, page: page, hasMore: hasMore, cursor: hasMore ? next : nil)
     }
 
     func searchNotes(keyword: String, page: Int) async throws -> NotePage {
@@ -81,18 +83,7 @@ final class XHSNativeClient: XHSAPI {
         guard let items = data.first("items", "feeds", "notes")?.arrayValue else {
             throw APIError.decoding("笔记列表缺失")
         }
-        let notes = items.compactMap(Self.decodeNote)
-        if !items.isEmpty, notes.isEmpty {
-            throw APIError.decoding("笔记列表格式无法读取")
-        }
-        // 顺手记录 xsec_token，详情页要用
-        for item in items {
-            let card = item.first("note_card", "noteCard") ?? item
-            if let id = card.first("note_id", "noteId", "id")?.stringValue,
-               let token = item.first("xsec_token", "xsecToken")?.stringValue {
-                NoteTokenStore.shared.set(token, for: id)
-            }
-        }
+        let notes = try Self.decodeNotes(items)
         let hasMore = data.first("has_more", "hasMore")?.boolValue ?? !notes.isEmpty
         return NotePage(notes: notes, page: page, hasMore: hasMore && !notes.isEmpty)
     }
@@ -100,6 +91,19 @@ final class XHSNativeClient: XHSAPI {
     static func decodeNote(_ item: JSONValue) -> Note? {
         let card = item.first("note_card", "noteCard")
         return card.flatMap(Note.init(json:)) ?? Note(json: item)
+    }
+
+    private static func decodeNotes(_ items: [JSONValue]) throws -> [Note] {
+        let notes = items.compactMap { item -> Note? in
+            guard let note = decodeNote(item) else { return nil }
+            // 推荐和搜索返回的详情凭据都挂在外层，笔记 ID 可能只在内层。
+            if let token = item.first("xsec_token", "xsecToken")?.stringValue {
+                NoteTokenStore.shared.set(token, for: note.id)
+            }
+            return note
+        }
+        if !items.isEmpty, notes.isEmpty { throw APIError.decoding("笔记列表格式无法读取") }
+        return notes
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
@@ -155,38 +159,15 @@ final class XHSNativeClient: XHSAPI {
     }
 
     private func send(path: String, method: String, payload: [String: Any]?) async throws -> JSONValue {
-        guard let url = URL(string: path, relativeTo: baseURL) else { throw APIError.badURL }
-        let bodyData: Data?
-        if let payload {
-            bodyData = try JSONSerialization.data(withJSONObject: payload, options: [])
-        } else {
-            bodyData = nil
-        }
-        let signed = try await signer.headers(for: XHSSignContext(path: path, method: method, body: bodyData))
-
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.httpBody = bodyData
-        BrowserHeaders.apply(to: &request, hasBody: bodyData != nil)
+        let cookies = await cookieProvider()
+        guard NativeSession.webSession(in: cookies) != nil else { throw APIError.accountSessionUnavailable }
+        var request = try await NativeSession.request(
+            baseURL: baseURL, path: path, method: method, body: payload, cookies: cookies, signer: signer
+        )
         request.setValue("https://www.xiaohongshu.com/explore", forHTTPHeaderField: "Referer")
 
-        for (key, value) in signed {
-            request.setValue(value, forHTTPHeaderField: key)
-        }
-        // Cookie 始终带上（登录态 + a1/webId）；x-s-common 只在签名结果缺失时从 cookie 补
-        let cookies = await cookieProvider()
-        if request.value(forHTTPHeaderField: "x-s-common") == nil,
-           request.value(forHTTPHeaderField: "X-s-common") == nil {
-            if let common = cookies.first(where: { $0.name == "x-s-common" })?.value {
-                request.setValue(common, forHTTPHeaderField: "x-s-common")
-            }
-        }
-        let cookieHeader = cookies.map { $0.name + "=" + $0.value }.joined(separator: "; ")
-        if !cookieHeader.isEmpty {
-            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
-
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else { throw APIError.http(http.statusCode) }
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {

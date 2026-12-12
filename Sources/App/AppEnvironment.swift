@@ -146,6 +146,17 @@ final class AppEnvironment {
     @MainActor
     @discardableResult
     func refreshAccount(reloadPage: Bool = true) async -> Bool {
+        if kernel.kind == .native {
+            guard let id = currentAccountId else { return false }
+            let version = dataSourceVersion
+            guard let result = await verifiedAccount(cookies: NativeSession.cookies(for: id)),
+                  version == dataSourceVersion, id == currentAccountId, result.account.userId == id,
+                  NativeSession.save(account: result.account, cookies: result.cookies) else { return false }
+            accountStore.save(result.account)
+            account = result.account
+            savedAccounts = AccountVault.list()
+            return true
+        }
         if reloadPage {
             _ = await webBridge.loadPage("https://www.xiaohongshu.com/explore")
         }
@@ -171,58 +182,34 @@ final class AppEnvironment {
         return true
     }
 
-    /// 用原生 user/me 判定登录态：guest=true 只是游客会话，homefeed 406 / search -104 都是它。
-    /// 不信任页面状态，也不信任「有 web_session 就算登录」——以服务端 guest 标记为准。
+    /// 验证和保存必须使用同一次会话，避免验证通过后又读到别的页面上的账号。
     @MainActor
-    func verifyLoggedIn() async -> Bool {
-        // 刚扫码/网页登录完，a1 与 web_session 都必须以网页里那份为准。
-        //
-        // 旧逻辑是「本地优先、网页只补缺失的名字」，于是本地残留的旧 a1 / web_session
-        // 会把网页刚拿到的那一套整体挡掉，验证时仍然用过期的会话去问 user/me，
-        // 服务端返回 -100 登录已过期 —— 用户看到的就是「明明确认了却说没确认」。
-        var cookies = await webBridge.cookieSnapshot()
-
-        // 网页里没有的字段（本地持久化的设备参数等）再从本地补齐
-        let webNames = Set(cookies.map { $0.name })
-        let local = NativeSession.cookies(for: currentAccountId ?? AccountVault.current())
-        cookies.append(contentsOf: local.filter { !webNames.contains($0.name) })
-
-        // 网页登录会带来新的 a1。签名身份必须跟着换，
-        // 否则「签名是一台设备、会话是另一台」，验证过不了。
-        if cookies.contains(where: { $0.name == "web_session" }) {
-            DeviceFingerprint.adopt(from: cookies)
-        }
-
-        let login = XHSNativeLogin(signer: SignatureFactory.native())
-        login.seed(cookies)
-        return await login.isLoggedIn()
+    private func verifiedAccount(cookies: [HTTPCookie]) async -> NativeLoginResult? {
+        guard !Task.isCancelled, let session = NativeSession.webSession(in: cookies) else { return nil }
+        let login = XHSNativeLogin()
+        login.seed([session])
+        guard let confirmed = try? await login.currentUser(), !Task.isCancelled, confirmed.isLoggedIn else { return nil }
+        return NativeLoginResult(account: confirmed, cookies: login.allCookies(), session: "", ssk: "", profileLoaded: true)
     }
 
     /// 登录完成后调用：把官方页面拿到的 cookie 落进钥匙串，再切回 native 内核。
     /// 登录页可以只是临时 WebView 验证层，数据与浏览仍然走原生内核。
     @MainActor
     func completeLogin() async -> Bool {
-        guard !Task.isCancelled, await verifyLoggedIn() else {
-            CrashReporter.mark("completeLogin: guest session, abort")
-            return false
-        }
-        guard !Task.isCancelled, await refreshAccount(reloadPage: true) else { return false }
-        // 登录成功后切回原生内核。
-        settings.useNativeAPI = true
-        settings.useWebSource = false
-        settings.useFixtures = false
-        isAddingAccount = false
-        reloadDataSource()
-        selectedTab = .feed
-        return true
+        let cookies = await webBridge.cookieSnapshot()
+        guard !Task.isCancelled, NativeSession.webSession(in: cookies) != nil else { return false }
+        DeviceFingerprint.adopt(from: cookies)
+        guard let result = await verifiedAccount(cookies: cookies) else { return false }
+        return completeNativeLogin(result)
     }
 
     /// 服务端确认账号后保存会话，并返回首页。
     @MainActor
     func completeNativeLogin(_ result: NativeLoginResult) -> Bool {
         let confirmedAccount = result.account
-        guard result.profileLoaded, confirmedAccount.isLoggedIn, !confirmedAccount.userId.isEmpty else { return false }
-        NativeSession.save(account: confirmedAccount, cookies: result.cookies)
+        guard !Task.isCancelled, result.profileLoaded,
+              NativeSession.save(account: confirmedAccount, cookies: result.cookies) else { return false }
+        NoteTokenStore.shared.clear()
         accountStore.save(confirmedAccount)
         account = confirmedAccount
         currentAccountId = confirmedAccount.userId
@@ -270,14 +257,14 @@ final class AppEnvironment {
 
     @MainActor
     func persistCurrentAccountIfNeeded() async {
-        guard let account, account.isLoggedIn, !account.userId.isEmpty else { return }
+        guard kernel.kind == .web, let account, account.isLoggedIn, !account.userId.isEmpty else { return }
         await persistCurrentAccount(account)
     }
 
     /// 桥把 cookie 快照交回来时落盘（只更新当前账号）
     @MainActor
     private func persistCookies(_ cookies: [HTTPCookie]) async {
-        guard let id = currentAccountId, !cookies.isEmpty else { return }
+        guard kernel.kind == .web, let id = currentAccountId, !cookies.isEmpty else { return }
         DeviceFingerprint.adopt(from: cookies)
         AccountVault.updateCookies(cookies.map(StoredCookie.init), for: id)
         savedAccounts = AccountVault.list()
@@ -306,6 +293,13 @@ final class AppEnvironment {
     @MainActor
     func switchAccount(to id: String) async {
         guard id != currentAccountId else { return }
+        if kernel.kind == .native {
+            let version = dataSourceVersion
+            guard let result = await verifiedAccount(cookies: NativeSession.cookies(for: id)),
+                  version == dataSourceVersion, result.account.userId == id else { return }
+            _ = completeNativeLogin(result)
+            return
+        }
         await persistCurrentAccountIfNeeded()
         await webBridge.clearWebsiteData()
         _ = await webBridge.restoreCookies(AccountVault.cookies(for: id))

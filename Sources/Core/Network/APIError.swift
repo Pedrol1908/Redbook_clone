@@ -37,7 +37,7 @@ enum APIError: LocalizedError {
         switch self {
         case .signInRequired, .accountSessionUnavailable: return true
         case .publicRecommendationUnavailable(let failure): return failure.requiresLogin
-        default: return responseCode == 401 || responseCode == -100
+        default: return responseCode == 401 || responseCode == -100 || responseCode == -101
         }
     }
 

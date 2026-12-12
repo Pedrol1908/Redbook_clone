@@ -110,7 +110,7 @@ final class GuestHTMLClient: XHSAPI {
         request.setValue("?1", forHTTPHeaderField: "sec-fetch-user")
         request.setValue("1", forHTTPHeaderField: "upgrade-insecure-requests")
         request.setValue("https://www.xiaohongshu.com/", forHTTPHeaderField: "Referer")
-        let cookieHeader = NativeSession.cookieHeader(NativeSession.cookies())
+        let cookieHeader = NativeSession.cookieHeader(NativeSession.deviceCookies)
         if !cookieHeader.isEmpty {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
@@ -171,6 +171,12 @@ final class HybridBrowseAPI: XHSAPI {
 
     func searchNotes(keyword: String, page: Int) async throws -> NotePage {
         try await client().searchNotes(keyword: keyword, page: page)
+    }
+
+    // 协议默认实现会把推荐分页改成空关键词搜索，导致上一页的游标丢失。
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
+        if page == 1, cursor == nil { return try await refreshFeed() }
+        return try await client().homeFeed(cursor: cursor, page: page)
     }
 
     func refreshFeed() async throws -> NotePage {

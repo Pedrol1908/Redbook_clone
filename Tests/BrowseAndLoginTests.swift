@@ -109,12 +109,19 @@ final class BrowseAndLoginTests: XCTestCase {
     }
 
     @MainActor
-    func testPhoneVerificationKeepsTheOriginalForm() {
+    func testPhoneFailuresKeepTheCodeUntilUserChoosesVerification() {
         let model = LoginViewModel()
         model.phone = "13800000000"
-
-        model.reportPhoneError(APIError.http(406), sendingCode: true)
-
+        model.code = "000123"
+        model.reportPhoneError(APIError.http(406), sendingCode: false, step: "提交手机号登录")
+        XCTAssertNil(model.officialPanel)
+        XCTAssertTrue(model.errorText?.contains("提交手机号登录") == true)
+        XCTAssertTrue(model.errorText?.contains("406") == true)
+        XCTAssertEqual(model.code, "000123")
+        model.reportPhoneError(APIError.http(412), sendingCode: true)
+        XCTAssertNil(model.officialPanel)
+        XCTAssertTrue(model.errorText?.contains("官方验证登录") == true)
+        model.showOfficialPanel(.phone)
         XCTAssertEqual(model.officialPanel, .phone)
         XCTAssertEqual(model.phone, "13800000000")
         model.returnToPhoneForm()

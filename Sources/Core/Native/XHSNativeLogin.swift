@@ -7,34 +7,26 @@ struct NativeLoginResult {
     let cookies: [HTTPCookie]
     let session: String
     let ssk: String
-    /// user/me 是否成功；false 时 account 只有占位资料，但 cookie 已可用
     let profileLoaded: Bool
 }
 
-/// 小红书 Web 登录链路的原生实现：
-/// send_code → check_code → login/code（X25519 公钥）→ activate → user/me。
-/// 全程 URLSession + JSC 签名，不创建 WKWebView。
-///
-/// Cookie 策略：URLSession 的系统 cookie 管理全部关掉，由本类手工维护 cookie jar 并手写 Cookie 头。
-/// 之前用 httpShouldSetCookies=true 时，系统会用空 storage 覆盖手写头，请求里没有 a1，服务端稳定 406。
+/// 每次登录独立维护临时会话，只有账号验证通过后才交给 AppEnvironment。
 final class XHSNativeLogin {
     private let baseURL: URL
     private let signer: XHSSigner
     private let session: URLSession
     /// 手工 cookie jar（登录过程中的会话 cookie）
     private var jar: [String: HTTPCookie] = [:]
-    /// 最近一次请求的完整轨迹，登录失败时直接显示给用户
-    private(set) var lastTrace: String = ""
+    private(set) var lastStep = "登录"
 
-    init(baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!, signer: XHSSigner) {
+    init(
+        baseURL: URL = URL(string: "https://edith.xiaohongshu.com")!,
+        signer: XHSSigner = SignatureFactory.native(),
+        configuration: URLSessionConfiguration = .ephemeral
+    ) {
         self.baseURL = baseURL
         self.signer = signer
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.httpCookieStorage = nil
-        self.session = URLSession(configuration: config)
+        self.session = NativeSession.makeSession(configuration: configuration)
     }
 
     // MARK: - 公开步骤
@@ -45,7 +37,7 @@ final class XHSNativeLogin {
         let url: String
     }
 
-    enum QRStatus {
+    enum QRStatus: Equatable {
         case waiting, scanned, confirmed, expired
     }
 
@@ -87,19 +79,28 @@ final class XHSNativeLogin {
         case 3: return .expired
         case 1, 2:
             // 中间状态的含义未确定，等本次会话凭据到账后再向 user/me 核实账号。
-            guard let cookie = responseCookies.last(where: { $0.name == "web_session" }), !cookie.value.isEmpty,
-                  (cookie.expiresDate ?? .distantFuture) > .now else { return .scanned }
+            guard NativeSession.webSession(in: responseCookies) != nil else { return .scanned }
             return .confirmed
         default: throw APIError.decoding("无法识别扫码状态")
         }
     }
 
     func finishQRLogin() async throws -> NativeLoginResult {
+        try await finishLogin(session: "", ssk: "")
+    }
+
+    private func finishLogin(session: String, ssk: String) async throws -> NativeLoginResult {
+        guard NativeSession.webSession(in: allCookies()) != nil else { throw APIError.accountSessionUnavailable }
+        try Task.checkCancellation()
         try await activate()
         try Task.checkCancellation()
         let account = try await currentUser()
+        try Task.checkCancellation()
+        guard account.isLoggedIn, NativeSession.webSession(in: allCookies()) != nil else {
+            throw APIError.accountSessionUnavailable
+        }
         return NativeLoginResult(
-            account: account, cookies: allCookies(), session: "", ssk: "", profileLoaded: account.isLoggedIn
+            account: account, cookies: allCookies(), session: session, ssk: ssk, profileLoaded: true
         )
     }
 
@@ -132,7 +133,7 @@ final class XHSNativeLogin {
 
         let privateKey = Curve25519.KeyAgreement.PrivateKey()
         let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
-        let (json, _) = try await send(
+        let (json, received) = try await send(
             path: "/api/sns/web/v2/login/code",
             method: "POST",
             body: [
@@ -147,30 +148,12 @@ final class XHSNativeLogin {
         let data = json.first("data") ?? json
         let backendSession = data.first("session", "web_session", "webSession")?.stringValue ?? ""
         let ssk = data.first("ssk")?.stringValue ?? ""
-        if let webSession = makeCookie(name: "web_session", value: backendSession) {
+        // 登录响应可能同时有业务 session 和 Set-Cookie，后者才是服务端下发的浏览会话。
+        if NativeSession.webSession(in: received) == nil,
+           let webSession = makeCookie(name: "web_session", value: backendSession) {
             put(webSession)
         }
-        // 先落一次 cookie：后面 activate / user/me 失败也不至于每次都要重登
-        persistCookies()
-
-        _ = try? await activate()
-
-        var profileLoaded = false
-        var account = XHSAccount()
-        do {
-            account = try await currentUser()
-            profileLoaded = account.isLoggedIn
-        } catch {
-            lastTrace += "\nuser/me 失败：\(error.localizedDescription)"
-        }
-
-        return NativeLoginResult(
-            account: account,
-            cookies: allCookies(),
-            session: backendSession,
-            ssk: ssk,
-            profileLoaded: profileLoaded
-        )
+        return try await finishLogin(session: backendSession, ssk: ssk)
     }
 
     func activate() async throws {
@@ -194,7 +177,7 @@ final class XHSNativeLogin {
     func allCookies() -> [HTTPCookie] {
         var merged = Array(jar.values)
         let names = Set(merged.map { $0.name })
-        for cookie in DeviceFingerprint.cookies where !names.contains(cookie.name) {
+        for cookie in NativeSession.deviceCookies where !names.contains(cookie.name) {
             merged.append(cookie)
         }
         return merged
@@ -202,33 +185,8 @@ final class XHSNativeLogin {
 
     /// 把已有会话 cookie 灌进 jar：校验登录态、续登录都要带上网页会话
     func seed(_ cookies: [HTTPCookie]) {
-        for cookie in cookies { jar[cookie.name] = cookie }
-    }
-
-    /// 会话是否真的登录了：只有 user/me 返回 guest=false 才算
-    func isLoggedIn() async -> Bool {
-        do {
-            _ = try await currentUser()
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    /// 把 cookie 写进 AccountVault：有 userId 用 userId，没有就用 web_session 派生临时 id
-    func persistCookies(accountId: String? = nil) {
-        let cookies = allCookies()
-        guard !cookies.isEmpty else { return }
-        let id: String
-        if let accountId, !accountId.isEmpty {
-            id = accountId
-        } else if let existing = AccountVault.current(), !existing.isEmpty {
-            id = existing
-        } else {
-            let session = cookies.first(where: { $0.name == "web_session" })?.value ?? UUID().uuidString
-            id = "pending-" + String(session.prefix(16))
-        }
-        NativeSession.saveCookies(cookies, accountId: id)
+        jar.removeAll()
+        for cookie in cookies { put(cookie) }
     }
 
     // MARK: - HTTP
@@ -239,59 +197,30 @@ final class XHSNativeLogin {
         query: [(String, String)] = [],
         body: [String: Any]? = nil
     ) async throws -> (JSONValue, [HTTPCookie]) {
-        var signedPath = path
-        if !query.isEmpty {
-            let pairs = query.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.1)" }
-            signedPath += "?" + pairs.joined(separator: "&")
+        switch path.split(separator: "/").last {
+        case "create": lastStep = "创建二维码"
+        case "status": lastStep = "查询扫码状态"
+        case "send_code": lastStep = "发送验证码"
+        case "check_code": lastStep = "校验验证码"
+        case "code": lastStep = "提交手机号登录"
+        case "activate": lastStep = "激活会话"
+        case "me": lastStep = "读取账号"
+        default: lastStep = "登录"
         }
-        guard let url = URL(string: signedPath, relativeTo: baseURL)?.absoluteURL else {
-            throw APIError.badURL
-        }
-
-        let bodyData = body.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: []) }
-        let signed = try await signer.headers(for: XHSSignContext(path: signedPath, method: method, body: bodyData))
-
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.httpBody = bodyData
-        request.timeoutInterval = 20
-        BrowserHeaders.apply(to: &request, hasBody: bodyData != nil)
-        for (key, value) in signed {
-            request.setValue(value, forHTTPHeaderField: key)
-        }
-
-        // 手写 Cookie 头（系统 cookie 管理已关，不会被覆盖）
-        let requestCookies = allCookies()
-        let cookieHeader = NativeSession.cookieHeader(requestCookies)
-        if !cookieHeader.isEmpty {
-            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
-
+        let request = try await NativeSession.request(
+            baseURL: baseURL, path: path, method: method, query: query,
+            body: body, cookies: allCookies(), signer: signer
+        )
         let (data, response) = try await session.data(for: request)
-        let http = response as? HTTPURLResponse
-        let status = http?.statusCode ?? 0
-        let text = String(data: data, encoding: .utf8) ?? ""
-        let responseCookies = mergeResponseCookies(http, url: url)
-
-        let hasA1 = requestCookies.contains { $0.name == "a1" }
-        let cookieNames = requestCookies.map { $0.name }.sorted().joined(separator: ",")
-        lastTrace = """
-        \(method) \(signedPath)
-        status=\(status)
-        signed=\(signed.keys.sorted().joined(separator: ","))
-        cookie=\(cookieNames)
-        a1=\(hasA1 ? "yes" : "NO")
-        body=\(String(text.prefix(300)))
-        """
-
-        if status >= 400 {
-            let detail = text.isEmpty ? "空响应" : String(text.prefix(300))
-            throw APIError.business(code: status, message: "HTTP \(status)：\(detail)")
-        }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, let url = request.url else { throw URLError(.badServerResponse) }
+        // 查询串和响应体含有验证码、手机号或登录凭据，诊断只记录阶段和结果。
+        SignTrace.record("\(lastStep) HTTP \(http.statusCode)")
+        guard (200..<300).contains(http.statusCode) else { throw APIError.http(http.statusCode) }
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data) else {
-            throw APIError.decoding("登录接口返回不是 JSON：\(String(text.prefix(200)))")
+            throw APIError.decoding("登录接口响应格式异常")
         }
-        return (json, responseCookies)
+        return (json, mergeResponseCookies(http, url: url))
     }
 
     /// 手工解析 Set-Cookie。多个 Set-Cookie 在 allHeaderFields 里会被合并，这里按 "路径;" 边界拆。
@@ -396,7 +325,11 @@ final class XHSNativeLogin {
     }
 
     private func put(_ cookie: HTTPCookie) {
-        jar[cookie.name] = cookie
+        if cookie.value.isEmpty || (cookie.expiresDate ?? .distantFuture) <= .now {
+            jar.removeValue(forKey: cookie.name)
+        } else {
+            jar[cookie.name] = cookie
+        }
     }
 
     private func makeCookie(name: String, value: String) -> HTTPCookie? {

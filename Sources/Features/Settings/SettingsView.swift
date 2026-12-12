@@ -21,14 +21,19 @@ struct SettingsView: View {
             Section("小红书账号") {
                 LabeledContent("登录状态", value: isLoggedIn ? (account?.nickname.isEmpty == false ? (account?.nickname ?? "已登录") : "已登录") : "未登录")
 
-                Button(isLoggedIn ? "切换账号" : "登录小红书") { showLogin = true }
+                Button(isLoggedIn ? "切换账号" : "登录小红书") {
+                    Task {
+                        if isLoggedIn { await environment.beginAddAccount() }
+                        showLogin = true
+                    }
+                }
 
                 Button("刷新登录态") {
                     isWorking = true
                     Task {
-                        await environment.refreshAccount(reloadPage: true)
+                        let refreshed = await environment.refreshAccount(reloadPage: true)
                         isWorking = false
-                        toast = environment.account?.isLoggedIn == true ? "登录态已刷新" : "仍然未登录"
+                        toast = refreshed ? "登录态已刷新" : "未能确认登录状态"
                     }
                 }
                 .disabled(isWorking)
@@ -71,7 +76,10 @@ struct SettingsView: View {
                 } else {
                     ForEach(environment.savedAccounts) { item in
                         Button {
-                            Task { await environment.switchAccount(to: item.id) }
+                            Task {
+                                await environment.switchAccount(to: item.id)
+                                if environment.currentAccountId != item.id { toast = "切换失败，请检查网络或重新登录。" }
+                            }
                         } label: {
                             HStack(spacing: Theme.Spacing.s) {
                                 RemoteImage(url: item.avatarURL, maxPixel: 96, showsProgress: false)
@@ -122,14 +130,7 @@ struct SettingsView: View {
                 Button {
                     isSigning = true
                     signerReport = "运行中…"
-                    let cookieHeader: String = {
-                        if let id = environment.currentAccountId ?? AccountVault.current() {
-                            return AccountVault.cookies(for: id)
-                                .map { "\($0.name)=\($0.value)" }
-                                .joined(separator: "; ")
-                        }
-                        return ""
-                    }()
+                    let cookieHeader = NativeSession.cookieHeader(NativeSession.cookies(for: environment.currentAccountId))
                     Task.detached {
                         let report = JSCSigner.shared.selfTest(cookieHeader: cookieHeader)
                         await MainActor.run {
@@ -189,7 +190,7 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
 
-                Text("一次打印设备 a1、签名引擎里的 a1、会话 cookie，以及 config / homefeed / search / user-me 的真实返回。长按可复制。")
+                Text("查看登录阶段、会话状态和接口返回码。长按可复制。")
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
             }

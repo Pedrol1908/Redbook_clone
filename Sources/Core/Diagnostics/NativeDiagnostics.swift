@@ -29,19 +29,15 @@ enum NativeDiagnostics {
         let a1 = DeviceFingerprint.a1
         let signed = JSCSigner.shared.signedIdentity
         lines.append("== 设备身份 ==")
-        lines.append("a1=\(a1) 长度=\(a1.count)")
-        lines.append("webId=\(DeviceFingerprint.webId)")
-        lines.append("b1=\(DeviceFingerprint.b1)")
-        lines.append("签名引擎注入的 a1=\(signed.isEmpty ? "(还没初始化)" : signed)")
-        lines.append("签名与 cookie 的 a1：\(signed.isEmpty ? "未初始化" : (signed == a1 ? "一致" : "不一致 ← 这就是 406 的根因"))")
+        lines.append("登录引擎和本机 a1：\(signed.isEmpty ? "未初始化" : (signed == a1 ? "一致" : "不一致"))")
         lines.append("")
 
         let cookies = NativeSession.cookies(for: accountId)
         let names = cookies.map(\.name).sorted()
         lines.append("== 会话 ==")
-        lines.append("currentAccountId=\(accountId ?? "nil")")
+        lines.append("已选择账号=\(accountId == nil ? "否" : "是")")
         lines.append("cookie=\(names.isEmpty ? "(空)" : names.joined(separator: ","))")
-        lines.append("有 web_session=\(names.contains("web_session") ? "是" : "否 ← 没登录态，homefeed 必然 406")")
+        lines.append("有 web_session=\(NativeSession.webSession(in: cookies) == nil ? "否" : "是")")
         lines.append("")
 
         lines.append("== 纯 Swift 签名自检 ==")
@@ -102,8 +98,12 @@ enum NativeDiagnostics {
             config.timeoutIntervalForRequest = 15
             let (data, response) = try await URLSession(configuration: config).data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let text = String(data: data, encoding: .utf8) ?? ""
-            return "[\(tag)] \(probe.name)：HTTP \(status)  \(String(text.prefix(160)))"
+            let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+            let code = json?["code"]?.intValue.map { String($0) } ?? "未知"
+            var summary = "[\(tag)] \(probe.name)：HTTP \(status)  code=\(code)"
+            if let guest = json?["data"]?["guest"]?.boolValue { summary += "  guest=\(guest)" }
+            if let count = json?["data"]?["items"]?.arrayValue?.count { summary += "  条数=\(count)" }
+            return summary
         } catch {
             return "\(probe.name)：请求没发出去 —— \(error.localizedDescription)"
         }

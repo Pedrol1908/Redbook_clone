@@ -8,7 +8,7 @@ struct NativeQRLoginView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
-    @State private var login = XHSNativeLogin(signer: SignatureFactory.swiftNative())
+    @State private var login = XHSNativeLogin()
     @State private var step = QRLoginStep.create
     @State private var qrImage: CGImage?
     @State private var instruction = "正在获取二维码…"
@@ -106,7 +106,7 @@ struct NativeQRLoginView: View {
                     let result = try await login.finishQRLogin()
                     try Task.checkCancellation()
                     guard environment.completeNativeLogin(result) else {
-                        errorMessage = "未取得登录账号，点击重试"
+                        errorMessage = "未能保存账号会话，点击重试"
                         return
                     }
                     Haptics.success()
@@ -119,8 +119,8 @@ struct NativeQRLoginView: View {
             if error is URLError {
                 errorMessage = "网络异常，点击重试"
             } else {
-                let status = (error as? APIError)?.responseCode.map { "（\($0)）" } ?? ""
-                errorMessage = "扫码登录失败\(status)，点击重试"
+                let status = (error as? APIError)?.responseStatus.map { "（\($0)）" } ?? ""
+                errorMessage = "\(login.lastStep)失败\(status)，点击重试"
             }
         }
     }

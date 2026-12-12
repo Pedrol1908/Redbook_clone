@@ -82,20 +82,23 @@ final class LoginViewModel {
         statusText = ""
     }
 
-    func reportPhoneError(_ error: Error, sendingCode: Bool) {
+    func reportPhoneError(_ error: Error, sendingCode: Bool, step: String = "登录") {
         statusText = ""
         let api = error as? APIError
         let code = api?.responseCode
         let message: String? = if case .business(_, let message)? = api { message } else { nil }
-        if code == 403 || code == 406 || code == 412 || message?.contains("安全验证") == true {
-            showOfficialPanel(.phone)
+        let status = api?.responseStatus.map { "（\($0)）" } ?? ""
+        if code == 403 || code == 412 || code == 461 || message?.contains("安全验证") == true {
+            errorText = "\(step)需要安全验证\(status)，请点「官方验证登录」。"
+        } else if code == 406 {
+            errorText = "\(step)请求未被接受\(status)。"
         } else if code == 429 {
             errorText = "请求过于频繁，请稍后再试。"
         } else if !sendingCode, message?.contains("验证码") == true {
             self.code = ""
             errorText = "请检查验证码，过期后可以重新获取。"
         } else {
-            errorText = sendingCode ? "验证码发送失败，请稍后重试。" : "登录未完成，请稍后重试。"
+            errorText = "\(step)失败\(status)，请稍后重试。"
         }
     }
 

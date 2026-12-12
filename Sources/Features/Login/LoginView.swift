@@ -14,7 +14,7 @@ struct LoginView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
     @State private var model = LoginViewModel()
-    @State private var nativeLogin = XHSNativeLogin(signer: SignatureFactory.native())
+    @State private var nativeLogin = XHSNativeLogin()
     @State private var loginTask: Task<Void, Never>?
     @State private var finishingOfficialLogin = false
     @State private var openingOfficialPanel = false
@@ -61,7 +61,6 @@ struct LoginView: View {
             if mode == .reauthenticate, !reauthenticationPrepared {
                 if !usesFixtures { await environment.beginReauthentication() }
                 guard !Task.isCancelled else { return }
-                model.showOfficialPanel(.phone)
                 reauthenticationPrepared = true
             } else if mode == .signIn, environment.account?.isLoggedIn == true {
                 dismiss()
@@ -295,7 +294,8 @@ struct LoginView: View {
         guard !usesFixtures, let phone = model.beginSending() else { return }
         loginTask = Task {
             defer { model.endSending() }
-            nativeLogin.seed(NativeSession.cookies(for: environment.currentAccountId ?? AccountVault.current()))
+            // 重发或换号时只复用本机身份，验证码校验和登录沿用本次发码拿到的会话。
+            nativeLogin = XHSNativeLogin()
             do {
                 _ = try await nativeLogin.sendCode(phone: phone, zone: model.zone)
                 guard !Task.isCancelled else { return }
@@ -303,7 +303,7 @@ struct LoginView: View {
                 Haptics.success()
             } catch {
                 guard !Task.isCancelled else { return }
-                model.reportPhoneError(error, sendingCode: true)
+                model.reportPhoneError(error, sendingCode: true, step: nativeLogin.lastStep)
                 Haptics.warning()
             }
         }
@@ -317,14 +317,14 @@ struct LoginView: View {
                 let result = try await nativeLogin.login(phone: request.phone, code: request.code, zone: model.zone)
                 guard !Task.isCancelled else { return }
                 guard environment.completeNativeLogin(result) else {
-                    model.errorText = "服务未确认登录，请稍后重试。"
+                    model.errorText = "未能保存账号会话，请稍后重试。"
                     return
                 }
                 Haptics.success()
                 dismiss()
             } catch {
                 guard !Task.isCancelled else { return }
-                model.reportPhoneError(error, sendingCode: false)
+                model.reportPhoneError(error, sendingCode: false, step: nativeLogin.lastStep)
                 Haptics.warning()
             }
         }

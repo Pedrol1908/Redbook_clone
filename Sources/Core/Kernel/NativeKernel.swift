@@ -65,9 +65,7 @@ final class NativeBrowseKernel: NativeKernel {
     private func browseAccess() -> HybridBrowseAPI.Access {
         guard let account = accountStore.load(), account.isLoggedIn else { return .guest }
         guard !account.userId.isEmpty, AccountVault.current() == account.userId,
-              AccountVault.cookies(for: account.userId).contains(where: {
-                  $0.name == "web_session" && ($0.expiresDate ?? .distantFuture) > .now
-              })
+              NativeSession.webSession(in: AccountVault.cookies(for: account.userId)) != nil
         else {
             return .sessionUnavailable
         }
