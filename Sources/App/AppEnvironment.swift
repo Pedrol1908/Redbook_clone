@@ -47,6 +47,9 @@ final class AppEnvironment {
     let settings: AppSettings
     var selectedTab: RootTabView.AppTab = .feed
     var webClient: WebViewClient { WebViewClient(bridge: webBridge) }
+    // 只在官网已确认身份后读取账号的本地记录，旧版混合记录不分配给任何新账号。
+    var interactions: InteractionLog { InteractionLog(defaults: defaults, userID: account?.userId) }
+    var searchHistory: SearchHistoryStore { SearchHistoryStore(defaults: defaults, userID: account?.userId) }
 
     init(settings: AppSettings, defaults: UserDefaults = .standard, fixtures: Bool = false, safeMode: Bool = false) {
         let saved = defaults.data(forKey: Self.accountsKey).flatMap { try? JSONDecoder().decode(Accounts.self, from: $0) }

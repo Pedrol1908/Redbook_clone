@@ -1,3 +1,4 @@
+import UIKit
 import WebKit
 import XCTest
 @testable import XHSClone
@@ -43,21 +44,29 @@ final class WebsiteAccountTests: XCTestCase {
         XCTAssertEqual(environment.selectedTab, .feed)
         XCTAssertTrue(environment.feedBridge.dataStore === first)
         XCTAssertTrue(environment.webBridge.dataStore === first)
+        environment.searchHistory.add("第一位用户的搜索")
+        let note = try XCTUnwrap(WebViewClient.notes(fromCards: #"[{"id":"history-note"}]"#).first)
+        environment.interactions.record(note, kind: .history)
         let oldFeed = environment.feedBridge
         XCTAssertTrue(environment.completeWebsiteLogin(XHSAccount(userId: "second", isLoggedIn: true), store: second))
         oldFeed.accountChanged?(viewer)
         XCTAssertEqual(environment.account?.userId, "second")
         XCTAssertEqual(environment.feedBridge.expectedUserID, "second")
         XCTAssertTrue(environment.webBridge.dataStore === second)
+        XCTAssertTrue(environment.searchHistory.history().isEmpty)
+        XCTAssertTrue(environment.interactions.list(.history).isEmpty)
         let restored = AppEnvironment(settings: settings, defaults: defaults)
         XCTAssertEqual(restored.currentAccountId, "second")
         XCTAssertNil(restored.account)
         restored.switchAccount(to: "first")
         XCTAssertNil(restored.account)
+        XCTAssertTrue(restored.interactions.list(.history).isEmpty)
         XCTAssertEqual(restored.feedBridge.dataStore.identifier, first.identifier)
         XCTAssertEqual(restored.webBridge.dataStore.identifier, first.identifier)
         restored.feedBridge.accountChanged?(viewer)
         XCTAssertEqual(restored.account?.userId, "first")
+        XCTAssertEqual(restored.searchHistory.history(), ["第一位用户的搜索"])
+        XCTAssertEqual(restored.interactions.list(.history).map(\.id), ["history-note"])
         restored.removeAccount("second")
         restored.logout()
         XCTAssertTrue(restored.savedAccounts.isEmpty)
@@ -97,6 +106,34 @@ final class WebsiteAccountTests: XCTestCase {
             _ = try await client.currentRecommendations(page: 1)
             XCTFail("不能在原账号下展示其他账号的推荐")
         } catch APIError.accountSessionUnavailable {}
+    }
+
+    @MainActor
+    func testWebsitePagingKeepsOrderWhenTheSiteReusesCards() async throws {
+        let bridge = XHSWebBridge(dataStore: .nonPersistent(), expectedUserID: "reader")
+        let view = try await loadPage("""
+        <script>window.__INITIAL_STATE__ = {user:{loggedIn:true,userInfo:{userId:'reader'}}};</script>
+        <div id="list" style="overflow-y:auto;height:180px">
+          <section class="note-item" data-note-id="before"><span class="title">第一批</span></section>
+          <div style="height:1200px"></div>
+        </div>
+        <script>
+        document.querySelector('#list').addEventListener('scroll', () => {
+          document.querySelector('section').dataset.noteId = 'after';
+          document.querySelector('.title').innerText = '第二批';
+        });
+        </script>
+        """, bridge: bridge)
+        // WebKit 在离屏时可以暂停分发滚动事件，使用和正式页面一样的可见视口。
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        scene?.keyWindow?.addSubview(view)
+        defer {
+            view.removeFromSuperview()
+            bridge.detach(view)
+        }
+        let client = WebViewClient(bridge: bridge)
+        let page = try await client.currentRecommendations(page: 2)
+        XCTAssertEqual(page.notes.map(\.id), ["before", "after"])
     }
 
     @MainActor

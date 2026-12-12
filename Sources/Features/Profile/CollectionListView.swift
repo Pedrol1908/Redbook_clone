@@ -46,15 +46,15 @@ struct CollectionListView: View {
             if !entries.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("清空", role: .destructive) {
-                        InteractionLog.shared.clear(kind)
+                        environment.interactions.clear(kind)
                         entries = []
                         Haptics.warning()
                     }
                 }
             }
         }
-        .task { entries = InteractionLog.shared.list(kind) }
-        .refreshable { entries = InteractionLog.shared.list(kind) }
+        .task(id: environment.account?.userId) { entries = environment.interactions.list(kind) }
+        .refreshable { entries = environment.interactions.list(kind) }
     }
 
     private var emptyText: String {

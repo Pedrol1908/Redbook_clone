@@ -1,73 +1,34 @@
-# XHSClone
+# XHSClone · 账号浏览分支
 
-XHSClone 是以 `com.example.xhsclone` 构建的独立 iOS 工程。首页和「我」使用 iOS 26 的系统 Liquid Glass 底栏，搜索在首页工具栏，登录入口在「我」。工程聚焦笔记浏览、搜索、详情和账号。
+`codex/account-browse-rebuild` 在原有 iOS 26 SwiftUI 工程上重建登录与推荐。首页、搜索、笔记详情和个人页保留原生界面。登录和推荐使用小红书官网，当前分支的正式启动路径不再调用旧的原生扫码、手机号登录和首页接口。
 
-- 数据源：JustOneAPI 小红书只读四接口（搜索 / 详情 / 评论 / 回复），经自建中转服务转发，客户端不持有 Token
-- 设计参考：Apple *Graphics, Drawing and Animation*、*Adopting Liquid Glass*
-- 工程结构参考：MeloX（仅借鉴分层与多端组织，未复制任何 GPLv3 代码）
-- 信息架构参考：
+## 登录和推荐
 
-## 快速开始
+1. 首次安装或从旧分支升级后，进入「我 → 登录小红书」。在官网完成扫码或手机号验证，可用方式以网站显示为准。页面默认使用桌面版，可双指缩放或切换手机版。
+2. 识别到官网当前用户后，应用会自动返回首页。若网站已显示登录成功，应用仍未返回，点右上角的刷新按钮重新读取官网页面。
+3. 首页按当前账号在官网收到的推荐顺序展示。下拉刷新，向下浏览可加载下一批。网页版和官方客户端的推荐结果可能不同。访客内容标注为「公开推荐」。
+4. 如果已登录但首页暂时没有内容，可以从首页左上角菜单打开「打开官网首页」，在同一会话中查看官网或完成网站要求的验证。关闭后会重新加载原生列表。
+5. 进入「我 → 设置」可查看登录状态、添加或切换账号、退出登录。各账号使用独立的 WebKit 数据空间。重新启动时，应用会再次核对官网上的当前账号。
 
-**有 Mac：**
+登录表单和凭据由官网与 WebKit 管理。应用只保存账号展示资料和对应的数据空间编号。浏览、赞过、收藏和搜索记录按账号保存在本机。旧版无法区分账号的本地记录不会自动合并。退出或移除账号会清除其官网会话。
+
+## 构建
+
+使用支持 iOS 26 SDK 的 Xcode。进入仓库根目录后运行以下命令。
 
 ```bash
-brew install xcodegen          # 只需一次
-cd XHSClone
-xcodegen generate              # 生成 XHSClone.xcodeproj
+brew install xcodegen
+xcodegen generate
 open XHSClone.xcodeproj
 ```
 
-**没有 Mac：** 四条路线，见 `Docs/build-without-mac.md`。默认走 GitHub Actions 出未签名 ipa（`.github/workflows/ios-unsigned-ipa.yml` 已配好），签名装机二选一：Windows + Sideloadly，或在 iPhone 上用 Minis（iSH）的 `ios-dev` skill 本机直签直装（不需要数据线）。
+也可以在 GitHub Actions 选择 **Build unsigned IPA**，选择此分支并手动运行。构建产物 `XHSClone-unsigned-ipa` 内的 IPA 需要自行签名后安装。
 
-导航、搜索和帖子详情的 UI 测试使用启动参数 `-xhsclone-uitest`，从 `Resources/Fixtures` 读取样例。真机登录及真实帖子加载需要单独验证。
+## 验证范围
 
-## 里程碑状态
+- `python Tools/check.py` 检查 Swift 源码结构、项目设置和样例数据。编译与模拟器测试由 GitHub Actions 执行。
+- `Tests/WebsiteAccountTests.swift` 使用本地 HTML 和真实 WKWebView 验证身份识别、账号切换、游客标记、推荐顺序和跨账号隔离。
+- `UITests/XHSCloneUITests.swift` 覆盖官方登录窗口、页面版本切换、取消和原生浏览操作。测试无需提交真实手机号或验证码。
+- 「设置 → 自检」保留本地 Swift 签名固定向量，结果只代表旧算法的回归检查。真实登录和推荐依赖官网可用性、账号权限和页面结构，仍需真机验证。
 
-| 里程碑 | 内容 | 状态 |
-|---|---|---|
-| M0 | 工程骨架、分层、依赖注入、设计 token | ✅ |
-| M1 | 四接口客户端、容错解码、fixture 数据源、中转服务 | ✅ |
-| M2 | 双列瀑布流、笔记详情、图集、评论分页、图片降采样 + 两级缓存 | ✅ |
-| M3 | 玻璃层抽象、辅助功能降级 | ✅（iOS 26 系统玻璃，见 Docs/liquid-glass.md） |
-| M4 | 埋点对齐、空/错/加载态、深色模式、文档 | ✅ |
-| M5 | 迁移 iOS 26 SDK、系统 TabView + 滚动收起、图标、CI 出包 | ✅ |
-
-## 目录
-
-```
-Sources/
-├─ App/                 XHSCloneApp、RootTabView、AppEnvironment（DI + 数据源切换）
-├─ Core/
-│  ├─ Network/          XHSAPI 协议、XHSClient（远端）、FixtureClient（本地）、Endpoint、HTTPTransport
-│  ├─ Model/            JSONValue（容错解码）、Note/NoteDetail/Comment
-│  ├─ Store/            NoteRepository、ImageLoader（降采样与两级图片缓存）
-│  └─ Telemetry/        Telemetry（point_id / module_id / target_type）
-├─ DesignSystem/        Theme、GlassBackground、WaterfallLayout、FlowLayout、RemoteImage
-└─ Features/            Feed、Search、Detail、Comments、Profile、Placeholder
-Resources/              Info.plist、Assets.xcassets、Fixtures/*.json
-Tools/                  relay-worker.js（Cloudflare Worker，隐藏 Token + 限流）
-Docs/                   api-contract、liquid-glass、architecture-mapping、m0-m4-checklist
-```
-
-## 验证状态（离线可做部分已做）
-
-本机是 Windows，没有 Swift/Xcode 工具链，**未做编译验证**。已执行的自检（`Tools/check.py`、`Tools/doccheck.py`）：
-
-| 检查项 | 结果 |
-|---|---|
-| Swift 文件数 / 代码行 | 35 个文件 / 1784 行 |
-| 括号配平（忽略字符串与注释） | 全部通过 |
-| 类型声明唯一性 | 55 个类型，无重名 |
-| 引用但未定义的类型 | 0 |
-| Fixture JSON 可解析且 `code == 0` | 3/3 |
-| 文档里引用的文件路径 | 16 处全部存在 |
-| project.yml 结构 | 无 tab、targets 完整、Swift 5 语言模式 |
-
-未做、需要 Mac 的：`xcodegen generate` 后首次编译、真机 60fps 回归、iOS 26 玻璃效果实机确认。
-
-## 边界
-
-- 以浏览为主。「我」保留现有手机号登录入口，登录和浏览数据由本工程的数据源处理。
-- 不搬品牌资产：App 名、图标、主色都与小红书不同
-- 接口随时可能变：`JSONValue` 容错解码 + 多候选键，字段改名不会直接崩
+旧版接口研究、签名代码和中转服务资料保留在仓库，供历史版本参考。

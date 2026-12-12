@@ -2,14 +2,15 @@ import Foundation
 
 /// 搜索历史与热搜缓存：落 UserDefaults，重启还在。
 final class SearchHistoryStore {
-    static let shared = SearchHistoryStore()
-
     private let defaults: UserDefaults
-    private let historyKey = "xhs.search.history"
-    private let hotKey = "xhs.search.hot"
+    private let historyKey: String
+    private let hotKey: String
 
-    private init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, userID: String?) {
         self.defaults = defaults
+        let scope = userID.map { "account.\($0)" } ?? "guest"
+        historyKey = "xhs.search.\(scope).history"
+        hotKey = "xhs.search.\(scope).hot"
     }
 
     func history() -> [String] {

@@ -106,7 +106,10 @@ struct SearchView: View {
                 }
             }
             .sheet(item: $loginMode) { LoginView(mode: $0) }
-            .task { await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil) }
+            .task(id: environment.account?.userId) {
+                model.useHistory(environment.searchHistory)
+                await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil)
+            }
         }
     }
 

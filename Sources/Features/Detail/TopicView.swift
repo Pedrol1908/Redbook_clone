@@ -74,6 +74,7 @@ struct TopicView: View {
     }
 
     private func load() async {
+        model.useHistory(environment.searchHistory)
         model.keyword = keyword
         model.notes = []
         await model.submit(

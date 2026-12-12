@@ -63,16 +63,16 @@ final class InteractionLog {
         }
     }
 
-    static let shared = InteractionLog()
-
     private let defaults: UserDefaults
+    private let scope: String
     private let limit = 300
 
-    private init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, userID: String?) {
         self.defaults = defaults
+        scope = userID.map { "account.\($0)" } ?? "guest"
     }
 
-    private func key(_ kind: Kind) -> String { "xhs.interaction.\(kind.rawValue)" }
+    private func key(_ kind: Kind) -> String { "xhs.interaction.\(scope).\(kind.rawValue)" }
 
     func list(_ kind: Kind) -> [InteractionEntry] {
         guard let data = defaults.data(forKey: key(kind)),

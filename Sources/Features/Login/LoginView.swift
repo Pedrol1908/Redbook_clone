@@ -3,7 +3,7 @@ import WebKit
 
 struct LoginView: View {
     enum Mode: Hashable, Identifiable {
-        case signIn, reauthenticate
+        case signIn, reauthenticate, explore
         var id: Self { self }
     }
 
@@ -46,6 +46,13 @@ struct LoginView: View {
                     .font(Theme.Typography.meta)
                     .padding(.horizontal)
                     .padding(.bottom, 10)
+                } else if mode != .explore {
+                    Text("请在官网完成登录。若确认后仍停留在这里，点右上角刷新。")
+                        .font(Theme.Typography.meta)
+                        .foregroundStyle(Theme.Color.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.bottom, 10)
                 }
                 Divider()
                 if let bridge {
@@ -59,7 +66,7 @@ struct LoginView: View {
                     Spacer()
                 }
             }
-            .navigationTitle("小红书官方登录")
+            .navigationTitle(mode == .explore ? "小红书官网首页" : "小红书官方登录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -73,7 +80,8 @@ struct LoginView: View {
         .presentationDetents([.large])
         .task {
             guard bridge == nil else { return }
-            let reuse = mode == .reauthenticate && environment.currentAccountId != nil
+            // 重新登录也先隔离，避免取消或切换账号时覆盖原会话。
+            let reuse = mode == .explore
             let store = reuse ? environment.feedBridge.dataStore : WKWebsiteDataStore(forIdentifier: UUID())
             temporary = !reuse
             let browser = XHSWebBridge(dataStore: store)
@@ -107,6 +115,7 @@ struct LoginView: View {
             }
             if browser.isLoaded {
                 message = nil
+                if mode == .explore { return }
                 if let viewer = await browser.accountOnPage() {
                     guard !Task.isCancelled else { return }
                     if environment.completeWebsiteLogin(viewer, store: browser.dataStore) {

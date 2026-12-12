@@ -63,20 +63,28 @@ final class SearchViewModel {
     @ObservationIgnored private var requestID = UUID()
     var suggestions: [String] = []
 
-    /// 历史落 UserDefaults，重启还在
-    var history: [String] { SearchHistoryStore.shared.history() }
+    @ObservationIgnored private var historyStore: SearchHistoryStore?
+    private(set) var history: [String] = []
+
+    func useHistory(_ store: SearchHistoryStore) {
+        historyStore = store
+        history = store.history()
+        hotWords = []
+    }
 
     func loadHotWords(client: WebViewClient? = nil) async {
         if !hotWords.isEmpty { return }
+        let store = historyStore
         if let client {
             let words = await client.hotWords()
+            guard !Task.isCancelled, store === historyStore else { return }
             if !words.isEmpty {
                 hotWords = words
-                SearchHistoryStore.shared.saveHotWords(words)
+                store?.saveHotWords(words)
                 return
             }
         }
-        hotWords = SearchHistoryStore.shared.hotWords()
+        hotWords = store?.hotWords() ?? []
     }
 
     func submit(repository: NoteRepository, telemetry: Telemetry, client: WebViewClient? = nil) async {
@@ -106,7 +114,8 @@ final class SearchViewModel {
         }
 
         telemetry.track(TrackEvent(pointId: TrackPoint.searchSubmit, moduleId: TrackModule.search, extra: ["keyword": query]))
-        SearchHistoryStore.shared.add(query)
+        historyStore?.add(query)
+        history = historyStore?.history() ?? []
         do {
             var resultNotes: [Note] = []
             var resultUsers: [UserCard] = []
@@ -159,10 +168,12 @@ final class SearchViewModel {
     }
 
     func clearHistory() {
-        SearchHistoryStore.shared.clearHistory()
+        historyStore?.clearHistory()
+        history = []
     }
 
     func removeHistory(_ keyword: String) {
-        SearchHistoryStore.shared.remove(keyword)
+        historyStore?.remove(keyword)
+        history.removeAll { $0 == keyword }
     }
 }

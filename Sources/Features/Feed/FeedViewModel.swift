@@ -114,6 +114,14 @@ final class FeedViewModel {
         feedCursor = nil
     }
 
+    func sessionExpired() {
+        requestID = UUID()
+        isLoading = false
+        isLoadingMore = false
+        clearUnverifiedFeed()
+        failure = BrowseFailure(APIError.accountSessionUnavailable, fallback: "请重新登录。")
+    }
+
     func loadMore(_ selection: Selection, repository: NoteRepository, client: WebViewClient? = nil) async {
         guard !Task.isCancelled, loadedSelection == selection, hasMore, !isLoading, !isLoadingMore else { return }
         let id = requestID

@@ -62,11 +62,12 @@ struct NoteDetailView: View {
             environment.telemetry.track(
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
             )
+            let log = environment.interactions
             await model.load(note: note, repository: repository)
             guard !Task.isCancelled else { return }
-            InteractionLog.shared.record(note, kind: .history)
+            log.record(note, kind: .history)
             if let detail = model.detail {
-                model.syncLocalLog(note: note, detail: detail)
+                model.syncLocalLog(note: note, detail: detail, log: log)
                 if environment.kernel.kind == .web {
                     await model.loadRelated(note: note, detail: detail, client: environment.webClient)
                 }

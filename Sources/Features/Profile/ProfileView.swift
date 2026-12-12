@@ -97,9 +97,9 @@ struct ProfileView: View {
     private func reloadLocal() {
         switch tab {
         case .collect:
-            localEntries = InteractionLog.shared.list(.collected)
+            localEntries = environment.interactions.list(.collected)
         case .liked:
-            localEntries = InteractionLog.shared.list(.liked)
+            localEntries = environment.interactions.list(.liked)
         default:
             localEntries = []
         }

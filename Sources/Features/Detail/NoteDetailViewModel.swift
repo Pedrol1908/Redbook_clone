@@ -120,17 +120,17 @@ final class NoteDetailViewModel {
     }
 
     /// 记录本地互动（赞过 / 收藏列表用）
-    func syncLocalLog(note: Note, detail: NoteDetail) {
+    func syncLocalLog(note: Note, detail: NoteDetail, log: InteractionLog) {
         guard !note.isFromPublicFeed else { return }
         if detail.isLiked {
-            InteractionLog.shared.record(note, kind: .liked)
+            log.record(note, kind: .liked)
         } else {
-            InteractionLog.shared.remove(note.id, kind: .liked)
+            log.remove(note.id, kind: .liked)
         }
         if detail.isCollected {
-            InteractionLog.shared.record(note, kind: .collected)
+            log.record(note, kind: .collected)
         } else {
-            InteractionLog.shared.remove(note.id, kind: .collected)
+            log.remove(note.id, kind: .collected)
         }
     }
 

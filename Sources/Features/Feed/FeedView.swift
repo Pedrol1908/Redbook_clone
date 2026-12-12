@@ -84,6 +84,14 @@ struct FeedView: View {
             }
             .sheet(isPresented: $showSearch) { SearchView() }
             .sheet(item: $loginMode) { LoginView(mode: $0) }
+            .onChange(of: loginMode) { old, new in
+                if old == .explore, new == nil {
+                    Task { await refresh() }
+                }
+            }
+            .onChange(of: environment.browseSessionNeedsLogin) { _, needsLogin in
+                if needsLogin, !hasAccount { model.sessionExpired() }
+            }
             .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
             .sheet(item: $sheetKind) { kind in
                 NavigationStack {
@@ -239,6 +247,9 @@ struct FeedView: View {
 
     private var browseMenu: some View {
         Menu {
+            if environment.currentAccountId != nil {
+                Button("打开官网首页", systemImage: "safari") { loginMode = .explore }
+            }
             Button("浏览记录", systemImage: "clock.arrow.circlepath") { sheetKind = .history }
             Button("我的收藏", systemImage: "star") { sheetKind = .collected }
             Button("赞过", systemImage: "heart") { sheetKind = .liked }
@@ -290,6 +301,10 @@ struct FeedView: View {
                 }
                 if !failure.requiresLogin || environment.currentAccountId != nil {
                     Button("重试") { Task { await refresh() } }
+                        .buttonStyle(.bordered)
+                }
+                if environment.currentAccountId != nil {
+                    Button("打开官网首页") { loginMode = .explore }
                         .buttonStyle(.bordered)
                 }
             }
