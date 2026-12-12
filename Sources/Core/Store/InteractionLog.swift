@@ -14,6 +14,7 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
     var likeCount: Int
     var isVideo: Bool
     var isFromPublicFeed: Bool?
+    var isLiked: Bool?
     var savedAt: Date
 
     init(note: Note, savedAt: Date = Date()) {
@@ -27,6 +28,7 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
         likeCount = note.likeCount
         isVideo = note.isVideo
         isFromPublicFeed = note.isFromPublicFeed ? true : nil
+        isLiked = note.isLiked
         self.savedAt = savedAt
     }
 
@@ -41,7 +43,8 @@ struct InteractionEntry: Codable, Identifiable, Hashable {
             likeCount: likeCount,
             isVideo: isVideo,
             authorId: authorId,
-            isFromPublicFeed: isFromPublicFeed == true
+            isFromPublicFeed: isFromPublicFeed == true,
+            isLiked: isLiked == true
         )
     }
 }

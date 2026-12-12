@@ -31,6 +31,7 @@ struct RemoteImage: View {
             }
         }
         .task(id: url) {
+            image = nil
             guard let url else { failed = true; return }
             failed = false
             let loaded = await ImageLoader.shared.image(for: url, maxPixel: maxPixel)

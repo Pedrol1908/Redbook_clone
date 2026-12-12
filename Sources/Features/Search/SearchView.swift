@@ -4,18 +4,20 @@ struct SearchView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = SearchViewModel()
     @State private var suggestionTask: Task<Void, Never>?
+    @State private var searchBridge: XHSWebBridge?
+    @FocusState private var focused: Bool
     @State private var columns = 2
     @State private var loginMode: LoginView.Mode?
     @Environment(\.dismiss) private var dismiss
 
-    private var hasResults: Bool { !model.notes.isEmpty || !model.users.isEmpty }
+    private var hasResults: Bool { !model.submittedQuery.isEmpty }
+    private var client: WebViewClient? { searchBridge.map { WebViewClient(bridge: $0) } }
     private var hasAccount: Bool { environment.account?.isLoggedIn == true }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                    searchField
                     scopePicker
                     if model.scope == .notes { filterBar }
 
@@ -60,27 +62,56 @@ struct SearchView: View {
                     if !model.users.isEmpty { userSection }
                     if !model.topics.isEmpty { topicSection }
                     if !model.notes.isEmpty { notesSection }
+                    if model.hasNext, let client {
+                        VStack(spacing: 6) {
+                            if let message = model.pageError {
+                                Text(message).foregroundStyle(Theme.Color.secondaryText)
+                            }
+                            if model.isPaging {
+                                ProgressView()
+                            } else {
+                                Button(model.pageError == nil ? "加载更多" : "重试") {
+                                    Task { await model.loadMore(client: client) }
+                                }
+                            }
+                        }
+                        .font(Theme.Typography.meta)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .onScrollVisibilityChange(threshold: 0.6) { visible in
+                            if visible, !model.notes.isEmpty, model.pageError == nil {
+                                Task { await model.loadMore(client: client) }
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
                 .padding(.bottom, Theme.Spacing.xl)
             }
             .background(Theme.Color.background)
+            .safeAreaInset(edge: .top) {
+                searchField
+                    .padding(.horizontal, Theme.Spacing.m)
+                    .padding(.bottom, Theme.Spacing.s)
+                    .background(.bar)
+            }
+            .scrollDismissesKeyboard(.interactively)
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .onChange(of: model.keyword) { _, newValue in
                 suggestionTask?.cancel()
+                model.editing(newValue)
                 let keyword = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !keyword.isEmpty else {
+                guard !keyword.isEmpty, keyword != model.submittedQuery else {
                     model.suggestions = []
                     return
                 }
-                guard environment.kernel.kind == .web else {
+                guard let searchBridge else {
                     model.suggestions = []
                     return
                 }
                 suggestionTask = Task {
                     try? await Task.sleep(nanoseconds: 600_000_000)
                     guard !Task.isCancelled else { return }
-                    await model.updateSuggestions(bridge: environment.webBridge, keyword: keyword)
+                    await model.updateSuggestions(bridge: searchBridge, keyword: keyword)
                 }
             }
             .onChange(of: environment.dataSourceVersion) { _, _ in
@@ -108,17 +139,34 @@ struct SearchView: View {
             .sheet(item: $loginMode) { LoginView(mode: $0) }
             .task(id: environment.account?.userId) {
                 model.useHistory(environment.searchHistory)
-                await model.loadHotWords(client: environment.kernel.kind == .web ? environment.webClient : nil)
+                if environment.kernel.kind == .web, searchBridge == nil {
+                    // 搜索结果独立保留，打开详情后可以在同一批结果上继续下翻。
+                    let browser = XHSWebBridge(dataStore: environment.webBridge.dataStore, expectedUserID: environment.currentAccountId)
+                    browser.idleTimeout = 0
+                    searchBridge = browser
+                }
+                if model.submittedQuery.isEmpty { await model.loadHotWords(client: client) }
             }
         }
+        .background {
+            if let searchBridge {
+                WebViewHost(bridge: searchBridge)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onDisappear { suggestionTask?.cancel() }
     }
 
     private func submit() async {
+        focused = false
+        suggestionTask?.cancel()
         let repository = environment.repository
         await model.submit(
             repository: repository,
             telemetry: environment.telemetry,
-            client: environment.kernel.kind == .web ? environment.webClient : nil
+            client: client
         )
         if model.requiresLogin, !Task.isCancelled {
             environment.markBrowseSessionNeedsLogin(repository: repository)
@@ -130,6 +178,7 @@ struct SearchView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(Theme.Color.secondaryText)
             TextField("搜笔记、用户、话题", text: $model.keyword)
+                .focused($focused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -142,6 +191,9 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("清空搜索框")
+                Button("搜索") { Task { await submit() } }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(model.isSearching)
             }
         }
         .padding(.horizontal, Theme.Spacing.m)

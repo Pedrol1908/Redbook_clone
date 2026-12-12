@@ -76,19 +76,12 @@ struct TopicView: View {
     private func load() async {
         model.useHistory(environment.searchHistory)
         model.keyword = keyword
+        model.sort = sort
         model.notes = []
         await model.submit(
             repository: environment.repository,
             telemetry: environment.telemetry,
-            client: environment.webClient
+            client: environment.kernel.kind == .web ? environment.webClient : nil
         )
-        if sort != .general {
-            let filtered = try? await environment.webClient.searchFiltered(
-                keyword: keyword,
-                sort: sort.apiValue,
-                onlyVideo: false
-            )
-            if let filtered, !filtered.isEmpty { model.notes = filtered }
-        }
     }
 }

@@ -13,17 +13,6 @@ enum FeedChannel: String, CaseIterable, Hashable {
     }
 }
 
-enum ChannelScope: String, CaseIterable, Hashable {
-    case all, nearby
-
-    var title: String {
-        switch self {
-        case .all: return "全城"
-        case .nearby: return "附近"
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class FeedViewModel {
@@ -43,7 +32,6 @@ final class FeedViewModel {
     private(set) var paginationFailure: BrowseFailure?
     var channel: FeedChannel = .recommend
     var selectedChannel = "推荐"
-    var scope: ChannelScope = .all
     private(set) var channels: [String] = []
     private var hidden: Set<String> = []
 
@@ -96,7 +84,7 @@ final class FeedViewModel {
             var seen: Set<String> = []
             notes = result.notes.filter { seen.insert($0.id).inserted }
             loadedSelection = selection
-            hasMore = (client == nil || Self.usesCursorFeed(selection)) && result.hasMore && !notes.isEmpty
+            hasMore = result.hasMore && !notes.isEmpty
             accountFeedFailure = result.accountFeedFailure
             nextPage = 2
             feedCursor = result.cursor
@@ -137,6 +125,9 @@ final class FeedViewModel {
             let result: NotePage
             if let client, Self.usesCursorFeed(selection) {
                 result = try await client.homeFeed(cursor: feedCursor, page: requestedPage)
+            } else if let client {
+                let name = selection.channel == .following ? "关注" : (selection.channel == .city ? selection.city : selection.topic)
+                result = try await client.channelFeed(name: name, page: requestedPage)
             } else if Self.usesCursorFeed(selection) {
                 result = try await repository.feedPage(cursor: feedCursor, page: requestedPage)
             } else {
@@ -168,7 +159,7 @@ final class FeedViewModel {
         let list = await client?.channels() ?? []
         guard !Task.isCancelled else { return }
         channels = client == nil ? Self.fallbackKeywords : ["推荐"] + list.filter { $0 != "推荐" }
-        channelsVersion = sourceVersion
+        if client == nil || !list.isEmpty { channelsVersion = sourceVersion }
     }
 
     func hide(_ note: Note) {
@@ -190,11 +181,11 @@ final class FeedViewModel {
         if let client {
             switch selection.channel {
             case .following:
-                return try await client.followingFeed()
+                return try await client.channelFeed(name: "关注", refreshing: refreshing)
             case .city:
-                return try await client.channelFeed(name: selection.city)
+                return try await client.channelFeed(name: selection.city, refreshing: refreshing)
             case .recommend:
-                if selection.topic != "推荐" { return try await client.channelFeed(name: selection.topic) }
+                if selection.topic != "推荐" { return try await client.channelFeed(name: selection.topic, refreshing: refreshing) }
                 if refreshing { return try await client.refreshFeed() }
                 return try await client.homeFeed(cursor: nil, page: 1)
             }

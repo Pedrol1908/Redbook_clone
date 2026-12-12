@@ -9,7 +9,7 @@ struct Note: Identifiable, Hashable {
     let coverURL: URL?
     /// 封面宽高比，瀑布流用它算高度；拿不到时给 3:4。
     let aspectRatio: CGFloat
-    let likeCount: Int
+    var likeCount: Int
     let isVideo: Bool
     /// 作者 userId（DOM 卡片从作者链接里取）
     var authorId: String = ""
@@ -17,6 +17,7 @@ struct Note: Identifiable, Hashable {
     var poiName: String = ""
     var poiDistance: String = ""
     var isFromPublicFeed = false
+    var isLiked = false
 }
 
 struct NoteDetail: Identifiable {
@@ -111,6 +112,7 @@ extension Note {
         let interact = card.first("interactInfo", "interact_info")
         self.likeCount = CountParser.parse(interact?.first("likedCount", "liked_count", "likeCount", "likes") ?? card.first("likedCount", "liked_count", "likeCount", "likes"))
         self.isVideo = card.first("type")?.stringValue == "video"
+        self.isLiked = interact?.first("liked", "isLiked")?.boolValue ?? false
         let poi = card.first("poi", "location", "poiInfo") ?? .null
         self.poiName = poi.first("name", "poiName", "title")?.stringValue
             ?? card.first("poiName")?.stringValue ?? ""
@@ -132,7 +134,7 @@ extension NoteDetail {
         self.title = note.first("title")?.stringValue ?? ""
         self.body = note.first("desc", "content", "body")?.stringValue ?? ""
         self.author = NoteAuthor(
-            id: user.first("userId", "id")?.stringValue ?? "",
+            id: user.first("userId", "user_id", "id")?.stringValue ?? "",
             name: user.first("nickname", "nickName")?.stringValue ?? "未知用户",
             avatarURL: user.first("avatar", "avatarUrl")?.urlValue
         )
@@ -181,22 +183,22 @@ extension NoteDetail {
 
 extension Comment {
     init?(json: JSONValue) {
-        let id = json.first("commentId", "id")?.stringValue
-        guard let id else { return nil }
-        let user = json.first("user", "author") ?? .null
+        let id = json.first("commentId", "comment_id", "id")?.stringValue
+        guard let id, !id.isEmpty else { return nil }
+        let user = json.first("user", "author", "userInfo", "user_info") ?? .null
         self.id = id
         self.author = NoteAuthor(
-            id: user.first("userId", "id")?.stringValue ?? "",
+            id: user.first("userId", "user_id", "id")?.stringValue ?? "",
             name: user.first("nickname", "nickName")?.stringValue ?? "未知用户",
             avatarURL: user.first("avatar", "avatarUrl")?.urlValue
         )
         self.text = json.first("content", "text")?.stringValue ?? ""
-        let interact = json.first("interactInfo")
-        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount") ?? json.first("likedCount", "likeCount"))
-        self.subCommentCount = CountParser.parse(json.first("subCommentCount", "replyCount"))
-        self.isLiked = interact?.first("liked")?.boolValue ?? false
-        self.createdAt = Self.timeText(json.first("createTime", "time"))
-        self.sortKey = json.first("createTime", "time")?.doubleValue ?? 0
+        let interact = json.first("interactInfo", "interact_info")
+        self.likeCount = CountParser.parse(interact?.first("likedCount", "likeCount") ?? json.first("likedCount", "likeCount", "like_count"))
+        self.subCommentCount = CountParser.parse(json.first("subCommentCount", "sub_comment_count", "replyCount"))
+        self.isLiked = interact?.first("liked")?.boolValue ?? json.first("liked")?.boolValue ?? false
+        self.createdAt = Self.timeText(json.first("createTime", "create_time", "time"))
+        self.sortKey = json.first("createTime", "create_time", "time")?.doubleValue ?? 0
         let sub = json.first("subComments", "sub_comments", "replies")?.arrayValue ?? []
         self.replies = sub.compactMap(Comment.init(json:))
     }

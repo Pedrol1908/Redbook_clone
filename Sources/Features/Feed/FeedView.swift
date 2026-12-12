@@ -24,15 +24,10 @@ struct FeedView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                    if visibleChannels.count > 1 {
-                        ScrollView(.horizontal) { channelSegments }
-                            .scrollIndicators(.hidden)
-                    }
+                LazyVStack(alignment: .leading, spacing: Theme.Spacing.s) {
                     if model.notes.first?.isFromPublicFeed == true {
                         publicFeedBanner
                     } else {
-                        channelBar
                         if !model.notes.isEmpty, let failure = model.failure {
                             HStack {
                                 Text(failure.message)
@@ -49,15 +44,23 @@ struct FeedView: View {
                         paginationFooter
                     }
                 }
-                .padding(.horizontal, Theme.Spacing.m)
+                .padding(.horizontal, 6)
                 .padding(.bottom, Theme.Spacing.l)
             }
-            .background { AppBackdrop() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.channel == .recommend, model.channels.count > 1, model.notes.first?.isFromPublicFeed != true {
+                    channelBar
+                }
+            }
+            .background(Theme.Color.background)
             .reportWidth { columns = AdaptiveColumns.count(for: $0) }
             .navigationTitle("首页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { browseMenu }
+                if environment.kernel.kind == .web {
+                    ToolbarItem(placement: .principal) { channelSegments }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("搜索", systemImage: "magnifyingglass") { showSearch = true }
                         .labelStyle(.iconOnly)
@@ -172,8 +175,13 @@ struct FeedView: View {
             ForEach(visibleChannels, id: \.self) { item in
                 let title = item == .city ? cityName : item.title
                 Button {
-                    guard model.channel != item else { return }
+                    if model.channel == item {
+                        if item == .recommend, model.selectedChannel != "推荐" { model.selectedChannel = "推荐" }
+                        else { Task { await refresh() } }
+                        return
+                    }
                     model.channel = item
+                    if item == .recommend { model.selectedChannel = "推荐" }
                     Haptics.selection()
                 } label: {
                     VStack(spacing: 3) {
@@ -182,7 +190,7 @@ struct FeedView: View {
                             .foregroundStyle(model.channel == item ? Theme.Color.primaryText : Theme.Color.secondaryText)
                         Capsule()
                             .fill(model.channel == item ? Theme.Color.accent : Color.clear)
-                            .frame(width: 18, height: 2)
+                            .frame(width: 22, height: 3)
                     }
                 }
                 .buttonStyle(.plain)
@@ -194,55 +202,37 @@ struct FeedView: View {
     // MARK: - 频道栏
 
     private var channelBar: some View {
-        HStack(spacing: Theme.Spacing.s) {
-            Menu {
-                ForEach(ChannelScope.allCases, id: \.self) { item in
-                    Button {
-                        model.scope = item
-                        Haptics.selection()
-                        if item == .nearby {
-                            toast = "附近需要定位权限，暂未开放"
-                            clearToastLater()
-                        }
-                    } label: {
-                        if model.scope == item {
-                            Label(item.title, systemImage: "checkmark")
-                        } else {
-                            Text(item.title)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 2) {
-                    Text(model.scope.title)
-                        .font(Theme.Typography.scaled(14, relativeTo: .subheadline))
-                        .foregroundStyle(Theme.Color.primaryText)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
-            }
-            .accessibilityLabel("范围")
-
+        ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(model.channels.filter { $0 != "关注" }, id: \.self) { name in
+                HStack(spacing: 6) {
+                    ForEach(model.channels.filter { $0 != "关注" && $0 != cityName }, id: \.self) { name in
+                        let active = name == model.selectedChannel
                         Button {
-                            model.channel = .recommend
-                            model.selectedChannel = name
+                            if active { Task { await refresh() } }
+                            else { model.selectedChannel = name }
                             Haptics.selection()
                         } label: {
                             Text(name)
-                                .font(Theme.Typography.scaled(14, weight: name == model.selectedChannel ? .semibold : .regular, relativeTo: .subheadline))
-                                .foregroundStyle(name == model.selectedChannel ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                                .font(.subheadline.weight(active ? .semibold : .regular))
+                                .foregroundStyle(active ? Theme.Color.primaryText : Theme.Color.secondaryText)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(active ? Color.primary.opacity(0.07) : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("频道 " + name)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .id(name)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .onChange(of: model.selectedChannel) { _, name in
+                withAnimation(.snappy) { proxy.scrollTo(name, anchor: .center) }
             }
         }
+        .background(.bar)
     }
 
     private var browseMenu: some View {
@@ -317,7 +307,7 @@ struct FeedView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
         } else {
-            WaterfallLayout(columns: columns, spacing: Theme.Spacing.s) {
+            WaterfallLayout(columns: columns, spacing: 6) {
                 ForEach(model.visibleNotes) { note in
                     NavigationLink(value: DetailRoute.note(note)) {
                         NoteCard(note: note, loadsImagesWhenVisible: true)
@@ -340,10 +330,10 @@ struct FeedView: View {
                         }
                         Button(role: .destructive) {
                             model.hide(note)
-                            toast = "已减少此类内容"
+                            toast = "已在本次浏览中隐藏"
                             clearToastLater()
                         } label: {
-                            Label("不感兴趣", systemImage: "hand.thumbsdown")
+                            Label("隐藏这篇笔记", systemImage: "hand.thumbsdown")
                         }
                     }
                     .onAppear {

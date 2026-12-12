@@ -75,7 +75,8 @@ final class NoteDetailViewModel {
     func toggleLike(noteId: String, client: WebViewClient) async {
         await run {
             let state = try await client.toggleLike(noteId: noteId)
-            apply(state)
+            detail?.isLiked = state.isLiked
+            detail?.likeCount = state.likeCount
             showToast(state.isLiked ? "已点赞" : "已取消点赞")
         }
     }
@@ -83,7 +84,8 @@ final class NoteDetailViewModel {
     func toggleCollect(noteId: String, client: WebViewClient) async {
         await run {
             let state = try await client.toggleCollect(noteId: noteId)
-            apply(state)
+            detail?.isCollected = state.isCollected
+            detail?.collectCount = state.collectCount
             showToast(state.isCollected ? "已收藏" : "已取消收藏")
         }
     }
@@ -111,37 +113,13 @@ final class NoteDetailViewModel {
         }
     }
 
-    private func apply(_ state: InteractionState) {
-        detail?.isLiked = state.isLiked
-        detail?.isCollected = state.isCollected
-        detail?.likeCount = state.likeCount
-        detail?.collectCount = state.collectCount
-        detail?.commentCount = state.commentCount
-    }
-
-    /// 记录本地互动（赞过 / 收藏列表用）
-    func syncLocalLog(note: Note, detail: NoteDetail, log: InteractionLog) {
-        guard !note.isFromPublicFeed else { return }
-        if detail.isLiked {
-            log.record(note, kind: .liked)
-        } else {
-            log.remove(note.id, kind: .liked)
-        }
-        if detail.isCollected {
-            log.record(note, kind: .collected)
-        } else {
-            log.remove(note.id, kind: .collected)
-        }
-    }
-
-    /// 相关推荐：用第一篇话题去搜同类笔记
-    func loadRelated(note: Note, detail: NoteDetail, client: WebViewClient) async {
+    // 不为相关推荐发起新搜索，否则官方详情页会在用户互动时被替换。
+    func loadRelated(note: Note, client: WebViewClient) async {
         guard related.isEmpty else { return }
-        guard let tag = detail.tags.first, !tag.isEmpty else { return }
         let id = requestID
-        let list = (try? await client.searchFiltered(keyword: tag, sort: "general", onlyVideo: false)) ?? []
+        let list = await client.relatedNotes(excluding: note.id)
         guard requestID == id, !Task.isCancelled else { return }
-        related = Array(list.filter { $0.id != note.id }.prefix(6))
+        related = Array(list.prefix(6))
     }
 
     private func run(_ work: () async throws -> Void) async {

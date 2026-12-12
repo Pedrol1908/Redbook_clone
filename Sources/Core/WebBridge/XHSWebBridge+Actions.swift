@@ -16,15 +16,26 @@ extension XHSWebBridge {
     function noteState(id) {
       const s = window.__INITIAL_STATE__ || {};
       const map = (s.note && s.note.noteDetailMap) || {};
-      const entry = map[id] || Object.values(map)[0];
+      const entry = map[id];
       const note = entry ? (entry.note || entry) : {};
       const info = (note && note.interactInfo) || {};
+      function active(selector, fallback) {
+        const el = document.querySelector('.engage-bar ' + selector + ', .interaction-container ' + selector);
+        const pressed = el?.getAttribute('aria-pressed');
+        if (pressed != null) return pressed === 'true';
+        if (el?.matches('.active,.liked,.collected')) return true;
+        const use = el?.querySelector('use');
+        const symbol = use?.getAttribute('href') || use?.getAttribute('xlink:href') || '';
+        if (['#liked','#collected'].includes(symbol)) return true;
+        if (['#like','#collect'].includes(symbol)) return false;
+        return !!fallback;
+      }
       return {
-        liked: !!info.liked,
-        collected: !!info.collected,
+        liked: active('.like-wrapper', info.liked),
+        collected: active('.collect-wrapper', info.collected),
         followed: !!info.followed,
-        likedCount: info.likedCount == null ? '' : String(info.likedCount),
-        collectedCount: info.collectedCount == null ? '' : String(info.collectedCount),
+        likedCount: document.querySelector('.engage-bar .like-wrapper .count')?.innerText || String(info.likedCount ?? 0),
+        collectedCount: document.querySelector('.engage-bar .collect-wrapper .count')?.innerText || String(info.collectedCount ?? 0),
         commentCount: info.commentCount == null ? '' : String(info.commentCount)
       };
     }
@@ -46,13 +57,14 @@ extension XHSWebBridge {
         let js = Self.noteStateJS + """
 
         const id = \(Self.jsQuote(noteId));
+        if (location.pathname.split('/').filter(Boolean).pop() !== id) return '{}';
         function findTarget() {
-          const scopes = ['.engage-bar', '.interaction-container', '.note-container', '#noteContainer', 'body'];
+          const scopes = ['.engage-bar', '.interaction-container', '.note-container .interact-container'];
           for (const scope of scopes) {
             const root = document.querySelector(scope);
             if (!root) continue;
             const el = root.querySelector('\(selector)');
-            if (el) return el;
+            if (el && !el.closest('.comment-item,.note-item') && el.getClientRects().length) return el;
           }
           return null;
         }
@@ -88,12 +100,13 @@ extension XHSWebBridge {
             return "{\"ok\":false,\"reason\":\"页面未就绪\"}"
         }
         return await perform("""
+        if (location.pathname.split('/')[3] !== \(Self.jsQuote(userId))) return '{}';
         function findFollow() {
           const selectors = [
             '.note-detail-follow-btn button.follow-button',
             '.user-info button.follow-button',
-            'button.follow-button',
-            '.follow-button'
+            '.user-header .follow-button',
+            '.user-page .user-info .follow-button'
           ];
           for (const sel of selectors) {
             const el = document.querySelector(sel);
@@ -112,92 +125,69 @@ extension XHSWebBridge {
         const before = isFollowed(el);
         el.click();
         await new Promise(function (r) { setTimeout(r, 1800); });
-        const after = isFollowed(findFollow());
+        const current = findFollow();
+        if (!current) return '{}';
+        const after = isFollowed(current);
         return JSON.stringify({ ok: true, followed: after, changed: before !== after });
         """)
     }
 
-    /// 发评论：找到官方评论输入框，填内容，点发送
-    func postComment(noteId: String, token: String?, text: String) async -> String {
-        guard await ensureNotePage(noteId: noteId, token: token) else {
-            return "{\"ok\":false,\"reason\":\"页面未就绪\"}"
-        }
-        let js = Self.noteStateJS + """
-
-        const id = \(Self.jsQuote(noteId));
+    /// 回复必须先定位到这条评论，定位失败时不要改发成顶层评论。
+    func postComment(noteId: String, token: String?, text: String, replyTo: String? = nil) async -> String {
+        guard await ensureNotePage(noteId: noteId, token: token) else { return "{}" }
+        return await perform("""
+        const noteID = \(Self.jsQuote(noteId));
         const text = \(Self.jsQuote(text));
-        function visible(el) { return !!el && el.offsetParent !== null; }
-        function findInput() {
-          const selectors = [
-            '#content-textarea',
-            '.comment-input textarea',
-            '.comment-input input',
-            '.comment-input [contenteditable="true"]',
-            '.input-box textarea',
-            '.input-box input',
-            '.input-box [contenteditable="true"]',
-            'textarea[placeholder*="说点"]',
-            'input[placeholder*="说点"]',
-            '[contenteditable="true"][data-placeholder*="说点"]',
-            '.interaction-container textarea',
-            '.interaction-container [contenteditable="true"]'
-          ];
-          for (const sel of selectors) {
-            const el = document.querySelector(sel);
-            if (visible(el)) return el;
-          }
-          const all = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'));
-          return all.find(visible) || null;
+        const replyID = \(Self.jsQuote(replyTo ?? ""));
+        const onNote = () => location.pathname.split('/').filter(Boolean).pop() === noteID;
+        if (!onNote()) return '{}';
+        const visible = el => !!el && el.getClientRects().length > 0;
+        const inputField = () => Array.from(document.querySelectorAll('#content-textarea,.comment-input textarea,.comment-input [contenteditable="true"],.interaction-container textarea,.interaction-container [contenteditable="true"]')).find(visible);
+        if (replyID) {
+          const node = document.getElementById('comment-' + replyID) ||
+            Array.from(document.querySelectorAll('[data-comment-id]')).find(n => n.dataset.commentId === replyID);
+          if (!node) return '{}';
+          const reply = Array.from(node.querySelectorAll('button,span,[role="button"],a,.reply'))
+            .find(el => visible(el) && /^(回复|回复他|回复她)$/.test(el.innerText.trim()) && el.closest('.comment-item') === node);
+          if (!reply) return '{}';
+          reply.click();
+          await new Promise(resolve => setTimeout(resolve, 500));
+        } else if (!inputField()) {
+          document.querySelector('.engage-bar .chat-wrapper')?.click();
+          await new Promise(resolve => setTimeout(resolve, 500));
         }
-        function setValue(el, value) {
-          const tag = el.tagName.toLowerCase();
-          if (tag === 'textarea' || tag === 'input') {
-            const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value');
-            if (setter && setter.set) { setter.set.call(el, value); } else { el.value = value; }
-          } else {
-            el.textContent = value;
-          }
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        function findSend() {
-          const scopes = ['.comment-input', '.input-box', '.interaction-container', '.comment-container', 'body'];
-          for (const scope of scopes) {
-            const root = document.querySelector(scope);
-            if (!root) continue;
-            const buttons = Array.from(root.querySelectorAll('button, .btn, .submit, [role="button"]'));
-            const hit = buttons.find(function (b) {
-              const t = (b.innerText || '').trim();
-              return t === '发送' || t === '发布' || t === '评论' || t === '发送评论';
-            });
-            if (hit) return hit;
-          }
-          return null;
-        }
-        const chat = document.querySelector('.engage-bar .chat-wrapper') || document.querySelector('.chat-wrapper');
-        if (chat && !findInput()) {
-          chat.click();
-          await new Promise(function (r) { setTimeout(r, 900); });
-        }
-        const input = findInput();
-        if (!input) return JSON.stringify({ ok: false, reason: 'no-input' });
+        const input = inputField();
+        const container = input?.closest('.comment-input, .input-box, .interaction-container, .engage-bar, .input-container');
+        if (!onNote() || !container) return '{}';
+        if (!replyID && container.querySelector('.reply-to, .reply-info, [data-reply-id]')) return '{}';
+        const postedCount = () => Array.from(document.querySelectorAll('.comment-item .content, .comment-item .note-text'))
+          .filter(el => el.innerText.trim().endsWith(text)).length;
+        const before = postedCount();
         input.focus();
-        setValue(input, text);
-        await new Promise(function (r) { setTimeout(r, 400); });
-        const send = findSend();
-        if (!send) return JSON.stringify({ ok: false, reason: 'no-send' });
+        if (input.isContentEditable) input.textContent = text;
+        else if (input instanceof HTMLTextAreaElement) {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input, text);
+        } else return '{}';
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const send = Array.from(container.querySelectorAll('button, .btn, .submit, [role="button"]'))
+          .find(el => visible(el) && !el.disabled && /^(发送|发布|发送评论)$/.test(el.innerText.trim()));
+        if (!send || !onNote()) return '{}';
         send.click();
-        await new Promise(function (r) { setTimeout(r, 2600); });
-        return JSON.stringify({ ok: true, state: noteState(id) });
-        """
-        return await perform(js)
+        const end = Date.now() + 5000;
+        do {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          if (!onNote()) return '{}';
+          if (postedCount() > before) return JSON.stringify({ok:true});
+        } while (Date.now() < end);
+        return '{}';
+        """)
     }
 
     /// 用户搜索：官方搜索页 type=54，结果在 state.search.userLists
     func readUserSearchCards(keyword: String) async -> String {
-        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard await loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)&type=54") else { return "[]" }
+        guard let url = URL.xhsOfficialSearch(keyword: keyword),
+              await loadPage(url.absoluteString + "&type=54") else { return "[]" }
         return await perform("""
         const deadline = Date.now() + 12000;
         let list = [];

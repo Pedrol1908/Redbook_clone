@@ -57,8 +57,7 @@ extension XHSAccount {
             for key in keys {
                 if let value = info[key] as? NSNumber { return value.intValue }
                 if let text = info[key] as? String {
-                    let digits = text.replacingOccurrences(of: ",", with: "")
-                    if let value = Int(digits) { return value }
+                    if !text.isEmpty { return CountParser.parse(text) }
                 }
             }
             return 0

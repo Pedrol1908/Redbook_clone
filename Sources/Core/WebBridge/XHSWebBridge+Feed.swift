@@ -7,7 +7,8 @@ extension XHSWebBridge {
     /// 读官方首页顶部的频道名（推荐 / 穿搭 / 美食 …）
     func readChannels() async -> [String] {
         let raw = await perform("""
-        const nodes = Array.from(document.querySelectorAll('.channel-container .channel, .channels .channel, .channel'));
+        const nodes = Array.from(document.querySelectorAll('.channel-container .channel, .channels .channel, .channel-item, .channel'))
+          .filter(el => el.getClientRects().length);
         const names = [];
         for (const node of nodes) {
           const text = (node.innerText || '').trim();
@@ -24,12 +25,23 @@ extension XHSWebBridge {
     func selectChannel(_ name: String) async -> Bool {
         let raw = await perform("""
         const target = \(Self.jsQuote(name));
-        const nodes = Array.from(document.querySelectorAll('.channel-container .channel, .channels .channel, .channel'));
+        const nodes = Array.from(document.querySelectorAll('.channel-container .channel, .channels .channel, .channel-item, .channel'))
+          .filter(el => el.getClientRects().length);
         const hit = nodes.find(function (n) { return (n.innerText || '').trim() === target; });
         if (!hit) return JSON.stringify({ ok: false });
+        if (hit.matches('.active,.selected,[aria-selected="true"]')) return JSON.stringify({ok:true});
+        const ids = () => Array.from(document.querySelectorAll('section.note-item, .feeds-container .note-item'))
+          .filter(el => el.getClientRects().length)
+          .map(el => el.dataset.noteId || el.querySelector('a[href*="/explore/"]')?.pathname || '').join(',');
+        const old = ids();
         hit.click();
-        await new Promise(function (r) { setTimeout(r, 1500); });
-        return JSON.stringify({ ok: true });
+        const end = Date.now() + 5500;
+        do {
+          await new Promise(resolve => setTimeout(resolve, 240));
+          const next = ids();
+          if (next && next !== old) return JSON.stringify({ok:true});
+        } while (Date.now() < end);
+        return JSON.stringify({ok:false});
         """)
         return raw.contains("\"ok\":true")
     }
@@ -38,7 +50,7 @@ extension XHSWebBridge {
 
     /// 热搜榜：优先读页面状态，读不到再读 DOM
     func readHotSearch() async -> [String] {
-        _ = await loadPage("https://www.xiaohongshu.com/search_result?keyword=%E7%83%AD%E9%97%A8")
+        guard await loadPage("https://www.xiaohongshu.com/search_result?keyword=%E7%83%AD%E9%97%A8") else { return [] }
         let raw = await perform("""
         const s = window.__INITIAL_STATE__ || {};
         const search = s.search || {};
@@ -80,126 +92,110 @@ extension XHSWebBridge {
 
     // MARK: - 详情扩展
 
-    /// 收藏面板：官方点收藏后会弹「选择专辑」，这里补一次确定
-    func confirmCollectIfNeeded() async {
-        _ = await perform("""
-        const deadline = Date.now() + 2500;
-        while (Date.now() < deadline) {
-          const nodes = Array.from(document.querySelectorAll('button, .btn, .confirm, [role="button"]'));
-          const hit = nodes.find(function (n) {
-            const t = (n.innerText || '').trim();
-            return n.offsetParent !== null && (t === '确定' || t === '完成' || t === '保存' || t === '收藏');
-          });
-          if (hit) { hit.click(); await new Promise(function (r) { setTimeout(r, 400); }); return JSON.stringify({ ok: true }); }
-          await new Promise(function (r) { setTimeout(r, 300); });
-        }
-        return JSON.stringify({ ok: false });
-        """)
-    }
-
-    /// 评论点赞：点该条评论自己的 like 按钮
-    func toggleCommentLike(commentId: String) async -> Bool {
+    func toggleCommentLike(noteId: String, commentId: String) async -> Bool {
         let raw = await perform("""
-        const target = \(Self.jsQuote(commentId));
-        const node = document.getElementById('comment-' + target) || document.querySelector('[data-comment-id="' + target + '"]');
-        if (!node) return JSON.stringify({ ok: false });
-        const like = node.querySelector('.like-wrapper, .like, .comment-like');
-        if (!like) return JSON.stringify({ ok: false });
-        like.click();
-        await new Promise(function (r) { setTimeout(r, 900); });
-        return JSON.stringify({ ok: true });
+        if (location.pathname.split('/').filter(Boolean).pop() !== \(Self.jsQuote(noteId))) return '';
+        const id = \(Self.jsQuote(commentId));
+        const read = () => {
+          const node = document.getElementById('comment-' + id) ||
+            Array.from(document.querySelectorAll('[data-comment-id]')).find(el => el.dataset.commentId === id);
+          return node?.querySelector('.like-wrapper, .like, .comment-like');
+        };
+        const state = el => [el.getAttribute('aria-pressed'),el.className,el.innerText,el.querySelector('use')?.getAttribute('href')].join('|');
+        const button = read();
+        if (!button) return '';
+        const before = state(button);
+        button.click();
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const after = read();
+        return after && state(after) !== before ? 'changed' : '';
         """)
-        return raw.contains("\"ok\":true")
+        return raw == "changed"
     }
 
-    /// 读评论（含楼中楼）。
-    /// 官方评论是进详情页之后异步拉的，刚加载完时 noteDetailMap 里还没有 comments，
-    /// 所以要「滚动触发 + 轮询等待 + DOM 兜底」，一次读不到就再等。
-    func readCommentsWithReplies(scrollTimes: Int = 3, timeoutMs: Int = 12000) async -> String {
+    /// 同一个页面状态可能留有多篇笔记。框定笔记后再合并滚动加载的评论和楼中楼。
+    func readCommentsWithReplies(noteId: String, cursor: String?, timeoutMs: Int = 4500) async -> String {
         await perform("""
-        function collect() {
-          const s = window.__INITIAL_STATE__ || {};
-          const note = s.note || {};
-          const map = note.noteDetailMap || {};
-          const first = Object.values(map)[0];
-          const noteObj = first ? (first.note || first) : {};
-          const comments = noteObj.comments || note.comments || (first && first.comments) || {};
-          let list = Array.isArray(comments) ? comments : (comments.list || comments.comments || comments.items || comments.data || []);
-          const out = (Array.isArray(list) ? list : []).map(function (item) {
-            const subs = item.subComments || item.sub_comments || item.replies || [];
-            return {
-              comment: item,
-              replies: Array.isArray(subs) ? subs : (subs.list || subs.items || [])
-            };
-          });
-          return { list: out, cursor: comments.cursor || null, hasMore: !!comments.hasMore };
-        }
-        function collectDOM() {
-          const nodes = Array.from(document.querySelectorAll('.comment-item'));
-          return nodes.map(function (node) {
-            const nameEl = node.querySelector('.name, .author .name, .username');
-            const contentEl = node.querySelector('.content, .note-text, .desc');
-            const likeEl = node.querySelector('.like-wrapper .count, .count');
-            const img = node.querySelector('img');
-            const id = (node.id || '').replace('comment-', '') || (node.getAttribute('data-comment-id') || '');
-            return {
-              comment: {
-                commentId: id,
-                content: contentEl ? (contentEl.innerText || '').trim() : '',
-                user: {
-                  nickname: nameEl ? (nameEl.innerText || '').trim() : '',
-                  avatar: img ? (img.currentSrc || img.src || '') : ''
-                },
-                interactInfo: { likedCount: likeEl ? (likeEl.innerText || '').trim() : '0' }
-              },
-              replies: []
-            };
-          }).filter(function (item) { return item.comment.content; });
-        }
+        const id = \(Self.jsQuote(noteId));
+        const previous = \(Self.jsQuote(cursor ?? ""));
+        const unwrap = x => x?.value ?? x?._value ?? x;
         const deadline = Date.now() + \(timeoutMs);
-        let result = { list: [], cursor: null, hasMore: false };
-        let rounds = 0;
-        while (Date.now() < deadline) {
-          result = collect();
-          if (result.list.length) { break; }
-          // 评论区在页面底部，滚下去才会触发官方拉评论
-          if (rounds < \(scrollTimes)) {
-            window.scrollTo(0, document.body.scrollHeight);
-            rounds += 1;
-          } else {
-            window.scrollBy(0, 400);
+        function row(el) {
+          const field = s => (el.querySelector(s)?.innerText || '').trim();
+          const author = el.querySelector('a[href*="/user/profile/"]');
+          return {
+            commentId: (el.id || '').replace(/^comment-/, '') || el.dataset.commentId,
+            content: field('.content, .note-text, .desc'),
+            user: {nickname: field('.name, .author .name, .username'),
+              avatar: el.querySelector('.avatar img, img.avatar, .author img')?.src || '',
+              userId: author?.pathname.split('/')[3] || ''},
+            interactInfo: {likedCount: field('.like-wrapper .count, .like .count'),
+              liked: !!el.querySelector('.like-wrapper.active,.like-wrapper.liked,.like-wrapper[aria-pressed="true"]')},
+            createTime: field('.date, .time')
+          };
+        }
+        function collect() {
+          if (location.pathname.split('/').filter(Boolean).pop() !== id) return null;
+          const store = unwrap(window.__INITIAL_STATE__?.note);
+          const entry = unwrap(unwrap(store?.noteDetailMap)?.[id]);
+          const comments = unwrap(entry?.comments) || unwrap(entry?.note?.comments) || {};
+          const raw = Array.isArray(comments) ? comments : unwrap(comments.list || comments.comments || comments.items || comments.data);
+          const results = new Map();
+          for (const c of Array.isArray(raw) ? raw : []) {
+            const key = c.commentId || c.comment_id || c.id;
+            if (!key) continue;
+            const subs = unwrap(c.subComments || c.sub_comments || c.replies) || [];
+            results.set(String(key), {comment:c, replies:Array.isArray(subs) ? subs : (subs.list || subs.items || [])});
           }
-          await new Promise(function (r) { setTimeout(r, 700); });
+          for (const el of document.querySelectorAll('.comment-item')) {
+            if (el.parentElement.closest('.comment-item, .reply-container, .sub-comments')) continue;
+            const item = row(el);
+            if (!item.commentId || !item.content) continue;
+            const existing = results.get(item.commentId) || {comment:item,replies:[]};
+            const group = el.closest('.parent-comment') || el;
+            const replies = new Map(existing.replies.map(v => [String(v.commentId || v.comment_id || v.id),v]));
+            for (const sub of group.querySelectorAll('.comment-item')) {
+              if (sub === el) continue;
+              const child = row(sub);
+              if (child.commentId && child.content && !replies.has(child.commentId)) replies.set(child.commentId,child);
+            }
+            existing.replies = Array.from(replies.values());
+            results.set(item.commentId,existing);
+          }
+          const list = Array.from(results.values());
+          const tail = list[list.length-1]?.comment;
+          const end = document.querySelector('.comments-container .end-container, .comments-container .no-more');
+          const more = unwrap(comments.hasMore ?? comments.has_more);
+          const next = String(unwrap(comments.cursor) || tail?.commentId || tail?.id || '');
+          return {list, cursor:next, hasMore: !!next && !end && more !== false && more !== 0};
         }
-        if (!result.list.length) {
-          const domList = collectDOM();
-          if (domList.length) { result.list = domList; }
+        const cards = () => document.querySelector('.comments-container, .comments-list, .note-scroller, .comment-list');
+        function advance() {
+          let el = cards();
+          while (el && !(el.scrollHeight > el.clientHeight && /scroll|auto/.test(getComputedStyle(el).overflowY))) {
+            el = el.parentElement;
+          }
+          el = el || document.scrollingElement || document.documentElement;
+          if (previous) el.scrollTop = el.scrollHeight;
+          else cards()?.scrollIntoView({block:'nearest'});
         }
-        window.scrollTo(0, 0);
+        let result = collect();
+        if (!result) return '{}';
+        const count = result.list.length;
+        if (previous || !count) advance();
+        while (Date.now() < deadline) {
+          if (!previous && result.list.length) break;
+          if (previous && (result.list.length > count || result.cursor !== previous && result.list.length)) break;
+          if (!result.hasMore && result.list.length) break;
+          await new Promise(resolve => setTimeout(resolve, 250));
+          result = collect();
+          if (!result) return '{}';
+        }
         return JSON.stringify(result);
         """)
     }
 
     // MARK: - 用户主页分栏
-
-    /// 切换官方用户主页的 tab：note / collect / liked
-    func selectUserTab(_ tab: String) async -> Bool {
-        let raw = await perform("""
-        const target = \(Self.jsQuote(tab));
-        const labels = { note: ['笔记'], collect: ['收藏'], liked: ['赞过'] };
-        const wanted = labels[target] || ['笔记'];
-        const nodes = Array.from(document.querySelectorAll('.user-tab, .tab-item, .reds-tab-item, [role="tab"]'));
-        const hit = nodes.find(function (n) {
-          const t = (n.innerText || '').trim();
-          return wanted.some(function (w) { return t.indexOf(w) >= 0; });
-        });
-        if (!hit) return JSON.stringify({ ok: false });
-        hit.click();
-        await new Promise(function (r) { setTimeout(r, 1800); });
-        return JSON.stringify({ ok: true });
-        """)
-        return raw.contains("\"ok\":true")
-    }
 
     /// 关注 / 粉丝列表：点开官方弹窗后读里面的用户项
     func readFollowList(userId: String, kind: String) async -> String {
@@ -244,45 +240,4 @@ extension XHSWebBridge {
         return JSON.stringify(out);
         """)
     }
-
-    /// 回复某条评论：找到该评论的「回复」按钮 → 填内容 → 发送
-    func replyToComment(commentId: String, text: String) async -> String {
-        await perform("""
-        const target = \(Self.jsQuote(commentId));
-        const content = \(Self.jsQuote(text));
-        const node = document.getElementById('comment-' + target) || document.querySelector('[data-comment-id="' + target + '"]');
-        if (!node) return JSON.stringify({ ok: false, reason: 'no-comment' });
-        const candidates = Array.from(node.querySelectorAll('button, span, div, a'));
-        const replyBtn = candidates.find(function (b) {
-          const t = (b.innerText || '').trim();
-          return b.offsetParent !== null && (t === '回复' || t === '回复他');
-        });
-        if (replyBtn) {
-          replyBtn.click();
-          await new Promise(function (r) { setTimeout(r, 900); });
-        }
-        const input = document.querySelector('#content-textarea, .comment-input textarea, .comment-input [contenteditable="true"], .input-box textarea, textarea');
-        if (!input) return JSON.stringify({ ok: false, reason: 'no-input' });
-        const tag = input.tagName.toLowerCase();
-        if (tag === 'textarea' || tag === 'input') {
-          const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(proto, 'value');
-          if (setter && setter.set) { setter.set.call(input, content); } else { input.value = content; }
-        } else {
-          input.textContent = content;
-        }
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        await new Promise(function (r) { setTimeout(r, 400); });
-        const send = Array.from(document.querySelectorAll('button, .btn, [role="button"]')).find(function (b) {
-          const t = (b.innerText || '').trim();
-          return b.offsetParent !== null && (t === '发送' || t === '发布' || t === '评论');
-        });
-        if (!send) return JSON.stringify({ ok: false, reason: 'no-send' });
-        send.click();
-        await new Promise(function (r) { setTimeout(r, 2000); });
-        return JSON.stringify({ ok: true });
-        """)
-    }
 }
-

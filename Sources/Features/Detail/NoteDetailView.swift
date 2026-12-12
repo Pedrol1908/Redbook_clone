@@ -7,6 +7,8 @@ struct NoteDetailView: View {
     @State private var model = NoteDetailViewModel()
     @State private var showComments = false
     @State private var showLogin = false
+    @State private var officialPage: XHSWebBridge?
+    @FocusState private var composing: Bool
 
     private var repository: NoteRepository {
         environment.noteRepository(isFromPublicFeed: note.isFromPublicFeed)
@@ -29,6 +31,7 @@ struct NoteDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                authorBar
                 media
                 detailColumn
             }
@@ -37,10 +40,30 @@ struct NoteDetailView: View {
             .padding(.bottom, Theme.Spacing.m)
         }
         .accessibilityIdentifier("note-detail")
-        .background(Theme.Color.background)
+        .background(Color(.systemBackground))
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("笔记")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: shareURL) { Image(systemName: "arrowshape.turn.up.right") }
+                    .accessibilityLabel("分享笔记")
+            }
+            if environment.kernel.kind == .web {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("在官网查看", systemImage: "safari") {
+                        let page = XHSWebBridge(dataStore: environment.webBridge.dataStore)
+                        page.userFacingActive = true
+                        officialPage = page
+                    }
+                }
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("收起") { composing = false }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         .overlay(alignment: .top) {
             if let toast = model.toastText {
@@ -55,21 +78,37 @@ struct NoteDetailView: View {
         }
         .sheet(isPresented: $showComments) {
             CommentsView(noteId: note.id, isFromPublicFeed: note.isFromPublicFeed)
-                .presentationDetents([.large])
+                .presentationDetents([.fraction(0.68), .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showLogin) { LoginView() }
+        .sheet(isPresented: Binding(get: { officialPage != nil }, set: { if !$0 { officialPage = nil } })) {
+            if let officialPage, let officialURL {
+                NavigationStack {
+                    WebViewHost(bridge: officialPage, initialURL: officialURL.absoluteString)
+                        .navigationTitle("小红书官网")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { self.officialPage = nil }
+                            }
+                        }
+                }
+            }
+        }
         .task(id: environment.dataSourceVersion) {
             environment.telemetry.track(
                 TrackEvent(pointId: TrackPoint.detailOpen, moduleId: TrackModule.detail, extra: ["note_id": note.id])
             )
+            let source = repository
             let log = environment.interactions
-            await model.load(note: note, repository: repository)
+            await model.load(note: note, repository: source)
             guard !Task.isCancelled else { return }
             log.record(note, kind: .history)
             if let detail = model.detail {
-                model.syncLocalLog(note: note, detail: detail, log: log)
+                environment.rememberInteraction(note: note, detail: detail, source: source)
                 if environment.kernel.kind == .web {
-                    await model.loadRelated(note: note, detail: detail, client: environment.webClient)
+                    await model.loadRelated(note: note, client: environment.webClient)
                 }
             }
         }
@@ -102,7 +141,13 @@ struct NoteDetailView: View {
     @ViewBuilder
     private var detailColumn: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-            header
+            let title = model.detail?.title ?? note.title
+            if !title.isEmpty {
+                Text(title)
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.Color.primaryText)
+                    .padding(.horizontal, Theme.Spacing.m)
+            }
 
             if let detail = model.detail {
                 if !detail.body.isEmpty {
@@ -201,56 +246,36 @@ struct NoteDetailView: View {
 
     // MARK: - 头部（作者 + 关注）
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            Text(model.detail?.title ?? note.title)
-                .font(Theme.Typography.title)
-                .foregroundStyle(Theme.Color.primaryText)
-
-            HStack(spacing: Theme.Spacing.s) {
-                RemoteImage(url: model.detail?.author.avatarURL ?? note.authorAvatarURL, maxPixel: 96, showsProgress: false)
-                    .frame(width: 32, height: 32)
-                    .clipShape(Circle())
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if let authorId = model.detail?.author.id, !authorId.isEmpty {
-                        NavigationLink(value: DetailRoute.user(authorId)) {
-                            Text(model.detail?.author.name ?? note.authorName)
-                                .font(Theme.Typography.body)
-                                .foregroundStyle(Theme.Color.primaryText)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text(model.detail?.author.name ?? note.authorName)
-                            .font(Theme.Typography.body)
-                            .foregroundStyle(Theme.Color.primaryText)
-                    }
-                    Text("作者")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
-
-                Spacer()
-
-                if let authorId = model.detail?.author.id, !authorId.isEmpty {
-                    Button {
-                        Haptics.tap()
-                        Task { await model.toggleFollow(authorId: authorId, client: environment.webClient) }
-                    } label: {
-                        let followed = model.detail?.isFollowed == true
-                        Text(followed ? "已关注" : "关注")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(followed ? Theme.Color.secondaryText : Color.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(followed ? Theme.Color.surface : Theme.Color.accent, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.isWorking)
+    private var authorBar: some View {
+        let id = model.detail?.author.id ?? note.authorId
+        return HStack(spacing: 10) {
+            NavigationLink(value: DetailRoute.user(id)) {
+                HStack(spacing: 9) {
+                    RemoteImage(url: model.detail?.author.avatarURL ?? note.authorAvatarURL, maxPixel: 120)
+                        .frame(width: 36, height: 36).clipShape(Circle())
+                    Text(model.detail?.author.name ?? note.authorName)
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
             }
+            .buttonStyle(.plain)
+            .disabled(id.isEmpty)
+            Spacer()
+            if !id.isEmpty, id != environment.currentAccountId, model.detail != nil {
+                let followed = model.detail?.isFollowed == true
+                Button(followed ? "已关注" : "关注") {
+                    guard environment.account != nil else { showLogin = true; return }
+                    Haptics.tap()
+                    Task { await model.toggleFollow(authorId: id, client: environment.webClient) }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(followed ? Theme.Color.secondaryText : Theme.Color.accent)
+                .padding(.horizontal, 19).padding(.vertical, 6)
+                .overlay(Capsule().strokeBorder(followed ? Theme.Color.separator : Theme.Color.accent))
+                .buttonStyle(.plain).disabled(model.isWorking)
+            }
         }
-        .padding(.horizontal, Theme.Spacing.m)
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
     }
 
     // MARK: - 评论预览
@@ -267,7 +292,7 @@ struct NoteDetailView: View {
             }
 
             ForEach(model.previewComments) { comment in
-                CommentRow(comment: comment)
+                CommentRow(comment: comment, isLiked: comment.isLiked)
             }
 
             if model.previewComments.isEmpty && !model.isLoading {
@@ -280,111 +305,87 @@ struct NoteDetailView: View {
     }
 
     // MARK: - 底部操作条
-    // 第一行「说点什么」输入框；第二行点赞 / 收藏 / 评论 / 分享。
 
     private var actionBar: some View {
-        GlassGroup {
-            VStack(spacing: Theme.Spacing.s) {
-                HStack(spacing: Theme.Spacing.s) {
-                    TextField("说点什么…", text: $model.commentText, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...3)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Theme.Color.surface, in: Capsule())
-
-                    Button {
-                        Haptics.tap()
-                        Task {
-                            await model.sendComment(
-                                note: note,
-                                repository: repository,
-                                client: environment.webClient
-                            )
-                        }
-                    } label: {
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(canSend ? Theme.Color.accent : Theme.Color.secondaryText)
+        HStack(spacing: 14) {
+            HStack(spacing: 6) {
+                if !composing && !canSend { Image(systemName: "pencil.line").foregroundStyle(.secondary) }
+                TextField("说点什么…", text: $model.commentText, axis: .vertical)
+                    .font(.subheadline).lineLimit(1...4)
+                    .focused($composing)
+                    .textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            if composing || canSend {
+                Button("发送") {
+                    guard environment.account != nil else { showLogin = true; return }
+                    Task {
+                        await model.sendComment(note: note, repository: repository, client: environment.webClient)
+                        if model.commentText.isEmpty { composing = false }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend || model.isWorking)
                 }
-
-                HStack(spacing: 22) {
-                    engageButton(
-                        icon: model.detail?.isLiked == true ? "heart.fill" : "heart",
-                        count: model.detail?.likeCount ?? note.likeCount,
-                        active: model.detail?.isLiked == true
-                    ) {
-                        Haptics.tap()
-                        Task { await model.toggleLike(noteId: note.id, client: environment.webClient) }
-                    }
-
-                    engageButton(
-                        icon: model.detail?.isCollected == true ? "star.fill" : "star",
-                        count: model.detail?.collectCount ?? 0,
-                        active: model.detail?.isCollected == true
-                    ) {
-                        Haptics.tap()
-                        Task { await model.toggleCollect(noteId: note.id, client: environment.webClient) }
-                    }
-
-                    engageButton(
-                        icon: "bubble.right",
-                        count: model.detail?.commentCount ?? 0,
-                        active: false
-                    ) {
-                        showComments = true
-                    }
-
-                    shareButton
-
-                    Spacer(minLength: 0)
-
-                    if model.isWorking {
-                        ProgressView().controlSize(.small)
-                    }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSend || model.isWorking || model.detail == nil)
+            } else {
+                reactionButton("点赞", symbol: "heart", active: model.detail?.isLiked ?? note.isLiked,
+                               count: model.detail?.likeCount ?? note.likeCount, tint: Theme.Color.accent) {
+                    react(like: true)
+                }
+                reactionButton("收藏", symbol: "star", active: model.detail?.isCollected == true,
+                               count: model.detail?.collectCount ?? 0, tint: .orange) {
+                    react(like: false)
+                }
+                reactionButton("评论", symbol: "bubble.right", active: false,
+                               count: model.detail?.commentCount ?? 0, tint: Theme.Color.primaryText) {
+                    showComments = true
                 }
             }
-            .padding(.horizontal, Theme.Spacing.m)
-            .padding(.vertical, 10)
-            .glassSurface(.floatingBar)
-            .padding(.horizontal, Theme.Spacing.m)
-            .padding(.bottom, Theme.Spacing.s)
         }
-        .frame(maxWidth: 720)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .frame(maxWidth: 900)
         .frame(maxWidth: .infinity)
     }
 
-    private var shareButton: some View {
-        ShareLink(item: shareURL) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrowshape.turn.up.right")
-                    .font(.system(size: 15))
-                Text("分享")
-                    .font(Theme.Typography.meta)
+    private func react(like: Bool) {
+        guard environment.account != nil else { showLogin = true; return }
+        guard model.detail != nil, !model.isWorking else { return }
+        Haptics.tap()
+        let source = repository
+        let client = environment.webClient
+        Task {
+            if like { await model.toggleLike(noteId: note.id, client: client) }
+            else { await model.toggleCollect(noteId: note.id, client: client) }
+            if let detail = model.detail {
+                environment.rememberInteraction(note: note, detail: detail, source: source)
             }
-            .foregroundStyle(Theme.Color.primaryText)
         }
-        .buttonStyle(.plain)
     }
 
     private var canSend: Bool {
         !model.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func engageButton(icon: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
+    private func reactionButton(_ name: String, symbol: String, active: Bool,
+                                count: Int, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                Text(NoteCard.likeText(count))
-                    .font(Theme.Typography.meta)
+            VStack(spacing: 2) {
+                Image(systemName: active ? symbol + ".fill" : symbol)
+                    .font(.system(size: 20))
+                    .symbolEffect(.bounce, value: active)
+                Text(count > 0 ? NoteCard.likeText(count) : name)
+                    .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(active ? Theme.Color.accent : Theme.Color.primaryText)
+            .foregroundStyle(active ? tint : Theme.Color.primaryText)
+            .frame(minWidth: 37, minHeight: 44)
         }
+        .accessibilityLabel((active ? "取消" : "") + name)
+        .accessibilityValue(String(count))
         .buttonStyle(.plain)
-        .disabled(model.isWorking)
+        .disabled(model.isWorking || model.detail == nil)
     }
 }

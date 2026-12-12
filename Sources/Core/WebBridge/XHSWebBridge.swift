@@ -121,39 +121,6 @@ final class XHSWebBridge: NSObject {
         }
     }
 
-    /// 打开自己的主页读更全的账号字段（关注 / 粉丝 / 获赞与收藏 / 简介）。
-    func readProfileRaw(userId: String) async -> String? {
-        guard !userId.isEmpty else { return nil }
-        guard await loadPage("https://www.xiaohongshu.com/user/profile/\(userId)") else { return nil }
-        return await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const user = s.user || {};
-        function unwrap(v) {
-          if (v && typeof v === 'object' && 'value' in v) { return v.value; }
-          return v;
-        }
-        const page = unwrap(user.userPageData) || unwrap(user.userPageDataBase) || {};
-        const info = unwrap(user.userInfo) || {};
-        const merged = {};
-        for (const src of [info, page]) {
-          if (src && typeof src === 'object') {
-            for (const k of Object.keys(src)) {
-              const v = src[k];
-              if (v !== undefined && v !== null && v !== '') { merged[k] = v; }
-            }
-          }
-        }
-        return JSON.stringify({ href: location.href, loggedIn: true, info: merged });
-        """)
-    }
-
-    /// 主页上已渲染的笔记卡片（复用首页的 note-item 结构）
-    func readProfileNotes(userId: String) async -> String {
-        guard !userId.isEmpty else { return "[]" }
-        guard await loadPage("https://www.xiaohongshu.com/user/profile/\(userId)") else { return "[]" }
-        return await readDOMCards(timeoutMs: 12000)
-    }
-
     // MARK: - 读页面状态（官方页面自己带签名拉数据）
 
     /// 首页 feed 卡片数组（原始 JSON）
@@ -197,7 +164,8 @@ final class XHSWebBridge: NSObject {
           return Math.round(n);
         }
         function readCards() {
-          const nodes = Array.from(document.querySelectorAll('section.note-item, .feeds-container .note-item'));
+          const nodes = Array.from(document.querySelectorAll('section.note-item, .feeds-container .note-item'))
+            .filter(el => el.getClientRects().length && !el.closest('[aria-hidden="true"]'));
           return nodes.map(function (sec) {
             const permalink = sec.querySelector('a[href*="/explore/"], a[href*="/search_result/"]');
             const key = permalink ? permalink.pathname.split('/').filter(Boolean).pop() : '';
@@ -242,7 +210,7 @@ final class XHSWebBridge: NSObject {
             const dh = Number(sec.getAttribute('data-height')) || 0;
             const width = (img && img.naturalWidth) || dw;
             const height = (img && img.naturalHeight) || dh;
-            const isVideo = !!sec.querySelector('.play-icon, video');
+            const isVideo = !!sec.querySelector('.play-icon, .video-mark, video, use[href*="play"]');
             const poiEl = sec.querySelector('.poi, .location, .footer .poi, .card-bottom .location');
             let poiName = '';
             let poiDistance = '';
@@ -261,7 +229,7 @@ final class XHSWebBridge: NSObject {
                 type: isVideo ? 'video' : 'normal',
                 user: { nickname: author, avatar: avatar, userId: authorId },
                 cover: { urlDefault: cover, url: cover, width: width, height: height },
-                interactInfo: { likedCount: likedCount },
+                interactInfo: { likedCount: likedCount, liked: !!sec.querySelector('.like-wrapper.active, .like-wrapper.liked, .like-wrapper[aria-pressed="true"], .like-wrapper use[href="#liked"]') },
                 poi: { name: poiName, distance: poiDistance }
               }
             };
@@ -362,8 +330,7 @@ final class XHSWebBridge: NSObject {
     /// 字段名做了多候选兜底（keyword/name/text/word/suggest/content/title/value），
     /// 取不到就返回空数组，不猜结构。
     func readSearchSuggestions(keyword: String) async -> String {
-        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard await loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)") else {
+        guard let url = URL.xhsOfficialSearch(keyword: keyword), await loadPage(url.absoluteString) else {
             return "[]"
         }
         return await perform("""

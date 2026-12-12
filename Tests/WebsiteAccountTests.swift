@@ -75,16 +75,119 @@ final class WebsiteAccountTests: XCTestCase {
     }
 
     @MainActor
-    private func loadPage(_ html: String, bridge: XHSWebBridge) async throws -> WKWebView {
+    private func loadPage(_ html: String, bridge: XHSWebBridge, path: String = "/explore") async throws -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = bridge.dataStore
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 840), configuration: config)
         bridge.attach(view)
-        let base = try XCTUnwrap(URL(string: XHSWebBridge.defaultExploreURL))
+        let base = try XCTUnwrap(URL(string: "https://www.xiaohongshu.com" + path))
         view.loadHTMLString("<!doctype html><meta charset='utf-8'><body>\(html)</body>", baseURL: base)
         let ready = await bridge.waitUntilReady(timeout: 12)
         XCTAssertTrue(ready, bridge.kernelText)
         return view
+    }
+
+    @MainActor
+    func testProfileUsesTargetStatisticsAndWaitsForNewCollection() async throws {
+        let bridge = XHSWebBridge(dataStore: .nonPersistent())
+        let view = try await loadPage("""
+        <script>
+          window.__INITIAL_STATE__={user:{
+            userInfo:{userId:'viewer',nickname:'我',redId:'private'},
+            userPageData:{basicInfo:{userId:'author',nickname:'作者'},interactions:[
+              {type:'fans',count:'1.2万'}, {type:'follows',count:36}
+            ]}
+          }};
+        </script>
+        <button role="tab" onclick="document.querySelector('section').dataset.noteId='saved'">收藏</button>
+        <section class="note-item" data-note-id="published"><a class="title">主页笔记</a></section>
+        """, bridge: bridge, path: "/user/profile/author")
+        defer { bridge.detach(view) }
+        let profile = await bridge.currentProfile(userID: "author")
+        XCTAssertEqual(profile?.nickname, "作者")
+        XCTAssertEqual(profile?.fans, 12_000)
+        XCTAssertEqual(profile?.follows, 36)
+        XCTAssertEqual(profile?.redId, "")
+        let other = await bridge.currentProfile(userID: "viewer")
+        XCTAssertNil(other)
+        let missing = await bridge.openProfileSection(.liked, userID: "author")
+        XCTAssertFalse(missing)
+        let changed = await bridge.openProfileSection(.collect, userID: "author")
+        XCTAssertTrue(changed)
+        let raw = await bridge.readDOMCards(timeoutMs: 100)
+        XCTAssertEqual(WebViewClient.notes(fromCards: raw).map(\.id), ["saved"])
+    }
+
+    @MainActor
+    func testCommentPageUsesOnlyRequestedNoteAndPreservesReplies() async throws {
+        let bridge = XHSWebBridge(dataStore: .nonPersistent())
+        let view = try await loadPage("""
+        <script>
+        window.__INITIAL_STATE__={note:{noteDetailMap:{
+          old:{comments:{list:[{id:'other',content:'另一篇的评论'}]}},
+          current:{comments:{list:[{id:'one',content:'正文',like_count:'21',user_info:{nickname:'作者'},
+             sub_comments:[{id:'two',content:'回复'}]}],cursor:'next',hasMore:false}}
+        }}};
+        </script>
+        """, bridge: bridge, path: "/explore/current")
+        defer { bridge.detach(view) }
+        let raw = await bridge.readCommentsWithReplies(noteId: "current", cursor: nil, timeoutMs: 100)
+        let result = try WebViewClient.commentPage(raw, previous: nil)
+        XCTAssertEqual(result.comments.map(\.id), ["one"])
+        XCTAssertEqual(result.comments.first?.replies.map(\.id), ["two"])
+        XCTAssertEqual(result.comments.first?.likeCount, 21)
+        XCTAssertEqual(result.comments.first?.author.name, "作者")
+        XCTAssertFalse(result.hasMore)
+        let stale = await bridge.readCommentsWithReplies(noteId: "old", cursor: nil, timeoutMs: 100)
+        XCTAssertThrowsError(try WebViewClient.commentPage(stale, previous: nil))
+    }
+
+    @MainActor
+    func testCommentPagingStopsOnRepeatAndRefreshReplacesOldRows() throws {
+        let model = CommentsViewModel()
+        let first = try WebViewClient.commentPage(#"{"list":[{"id":"a"},{"id":"a"}],"cursor":"1","hasMore":true}"#, previous: nil)
+        let next = try WebViewClient.commentPage(#"{"list":[{"id":"a"},{"id":"b"}],"cursor":"2","hasMore":true}"#, previous: "1")
+        model.merge(first, reset: true)
+        model.merge(next, reset: false)
+        XCTAssertEqual(model.comments.map(\.id), ["a","b"])
+        model.merge(next, reset: false)
+        XCTAssertFalse(model.hasMore)
+        model.merge(first, reset: true)
+        XCTAssertEqual(model.comments.map(\.id), ["a"])
+        XCTAssertTrue(model.hasMore)
+    }
+
+    func testUnchangedOrMissingReactionIsNotSuccess() throws {
+        XCTAssertThrowsError(try WebViewClient.parseInteraction("{}"))
+        XCTAssertThrowsError(try WebViewClient.parseInteraction(#"{"ok":true,"changed":false,"state":{"liked":true,"collected":false}}"#))
+        let state = try WebViewClient.parseInteraction(#"{"ok":true,"changed":true,"state":{"liked":true,"collected":false,"likedCount":"1.5万","collectedCount":14}}"#)
+        XCTAssertTrue(state.isLiked)
+        XCTAssertEqual(state.likeCount, 15_000)
+        XCTAssertEqual(state.collectCount, 14)
+    }
+
+    @MainActor
+    func testSearchForwardsFiltersAndPagesWithoutDuplicates() async throws {
+        let model = SearchViewModel()
+        let provider = TestSearchProvider()
+        let environment = AppEnvironment.preview()
+        model.keyword = "C++ & 猫"
+        model.media = .video
+        model.sort = .latest
+        await model.submit(repository: environment.repository, telemetry: environment.telemetry, client: provider)
+        await model.loadMore(client: provider)
+        XCTAssertEqual(provider.pages, [1,2])
+        XCTAssertEqual(model.notes.map(\.id), ["v1","v2"])
+        XCTAssertEqual(provider.sort, "time_descending")
+        XCTAssertTrue(provider.video)
+        XCTAssertFalse(model.hasNext)
+        let url = environment.webBridge.searchURL(keyword: model.keyword, sort: provider.sort, onlyVideo: provider.video)
+        let parts = try XCTUnwrap(URLComponents(string: url)?.queryItems)
+        XCTAssertEqual(parts.first { $0.name == "keyword" }?.value, "C++ & 猫")
+        XCTAssertEqual(parts.first { $0.name == "sort" }?.value, "time_descending")
+        XCTAssertEqual(parts.first { $0.name == "type" }?.value, "51")
+        model.editing("")
+        XCTAssertTrue(model.notes.isEmpty)
     }
 
     @MainActor
@@ -156,4 +259,20 @@ final class WebsiteAccountTests: XCTestCase {
         let verified = await bridge.accountOnPage()
         XCTAssertEqual(verified?.userId, "reader")
     }
+}
+
+private final class TestSearchProvider: SearchProviding {
+    var pages: [Int] = []
+    var sort = ""
+    var video = false
+    func searchPage(keyword: String, sort: String, onlyVideo: Bool, page: Int) async throws -> NotePage {
+        pages.append(page)
+        self.sort = sort
+        video = onlyVideo
+        let raw = page == 1 ? #"[{"id":"v1","type":"video"},{"id":"image"}]"# : #"[{"id":"v1","type":"video"},{"id":"v2","type":"video"}]"#
+        return NotePage(notes: WebViewClient.notes(fromCards: raw), page: page, hasMore: page == 1)
+    }
+
+    func searchUsers(keyword: String) async throws -> [UserCard] { [] }
+    func searchTopics(keyword: String) async throws -> [TopicItem] { [] }
 }

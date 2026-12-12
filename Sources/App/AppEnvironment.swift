@@ -42,6 +42,7 @@ final class AppEnvironment {
     private(set) var feedBridge: XHSWebBridge
     private(set) var dataSourceVersion = 0
     private(set) var browseSessionNeedsLogin = false
+    private(set) var likes: [String: (active: Bool, count: Int)] = [:]
     private(set) var safeMode: Bool
     let telemetry: Telemetry
     let settings: AppSettings
@@ -86,6 +87,19 @@ final class AppEnvironment {
 
     func noteRepository(isFromPublicFeed: Bool) -> NoteRepository { repository }
 
+    func rememberInteraction(note: Note, detail: NoteDetail, source: NoteRepository) {
+        guard source === repository, account?.isLoggedIn == true, !note.isFromPublicFeed,
+              note.id == detail.id else { return }
+        likes[note.id] = (detail.isLiked, detail.likeCount)
+        var updated = note
+        updated.likeCount = detail.likeCount
+        updated.isLiked = detail.isLiked
+        if detail.isLiked { interactions.record(updated, kind: .liked) }
+        else { interactions.remove(note.id, kind: .liked) }
+        if detail.isCollected { interactions.record(updated, kind: .collected) }
+        else { interactions.remove(note.id, kind: .collected) }
+    }
+
     func markBrowseSessionNeedsLogin(repository: NoteRepository) {
         guard self.repository === repository, currentAccountId != nil else { return }
         browseSessionNeedsLogin = true
@@ -97,6 +111,7 @@ final class AppEnvironment {
         feedBridge.accountChanged = { [weak self, weak feedBridge] viewer in
             guard let self, self.feedBridge === feedBridge else { return }
             browseSessionNeedsLogin = viewer == nil
+            if viewer == nil { likes.removeAll() }
             if let viewer, viewer.userId == account?.userId {
                 account = account?.merging(viewer)
             } else {
@@ -134,6 +149,7 @@ final class AppEnvironment {
     private func activate(store: WKWebsiteDataStore, viewer: XHSAccount?) {
         account = viewer
         browseSessionNeedsLogin = false
+        likes.removeAll()
         let id = currentAccountId
         webBridge = XHSWebBridge(dataStore: store, expectedUserID: id)
         feedBridge = XHSWebBridge(dataStore: store, expectedUserID: id)

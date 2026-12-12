@@ -6,6 +6,7 @@ struct CommentsView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @State private var model = CommentsViewModel()
+    @State private var showLogin = false
     @Environment(\.dismiss) private var dismiss
 
     private var repository: NoteRepository {
@@ -27,11 +28,15 @@ struct CommentsView: View {
                 ForEach(model.sorted) { comment in
                     VStack(alignment: .leading, spacing: 6) {
                         CommentRow(comment: comment, isLiked: comment.isLiked, onLike: {
-                            Task { await model.toggleLike(comment, client: environment.webClient) }
+                            guard environment.account != nil else { showLogin = true; return }
+                            Task { await model.toggleLike(comment, noteId: noteId, client: environment.webClient) }
                         })
 
                         HStack(spacing: Theme.Spacing.m) {
-                            Button("回复") { model.beginReply(comment) }
+                            Button("回复") {
+                                if environment.account == nil { showLogin = true }
+                                else { model.beginReply(comment) }
+                            }
                                 .font(Theme.Typography.meta)
                                 .foregroundStyle(Theme.Color.secondaryText)
                                 .buttonStyle(.plain)
@@ -73,11 +78,22 @@ struct CommentsView: View {
                         }
                     }
                     .listRowSeparator(.hidden)
-                    .onAppear {
-                        if comment.id == model.comments.last?.id {
+                }
+
+                if model.hasMore && !model.isLoading {
+                    Button("加载更多评论") {
+                        Task { await model.loadMore(noteId: noteId, repository: repository) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+                    .onScrollVisibilityChange(threshold: 0.7) { visible in
+                        if visible, model.errorText == nil {
                             Task { await model.loadMore(noteId: noteId, repository: repository) }
                         }
                     }
+                } else if model.comments.isEmpty && !model.isLoading && model.errorText == nil {
+                    ContentUnavailableView("还没有评论", systemImage: "bubble.left.and.bubble.right")
+                        .listRowSeparator(.hidden)
                 }
 
                 if model.isLoading {
@@ -105,6 +121,7 @@ struct CommentsView: View {
                     replyBar(target)
                 }
             }
+            .sheet(isPresented: $showLogin) { LoginView() }
             .task {
                 await model.loadFirst(noteId: noteId, repository: repository)
             }
@@ -125,7 +142,7 @@ struct CommentsView: View {
                     .lineLimit(1...3)
             }
             Button {
-                Task { await model.sendReply(client: environment.webClient) }
+                Task { await model.sendReply(noteId: noteId, repository: repository, client: environment.webClient) }
             } label: {
                 if model.isSendingReply {
                     ProgressView().controlSize(.small)

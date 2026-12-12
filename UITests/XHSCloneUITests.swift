@@ -29,7 +29,14 @@ final class XHSCloneUITests: XCTestCase {
         let app = launch()
         openFirstNote(app)
 
-        let backButton = app.navigationBars["笔记"].buttons.firstMatch
+        let comments = app.buttons["评论"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 15))
+        comments.tap()
+        let sheet = app.navigationBars["评论"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["路过的猫"].firstMatch.waitForExistence(timeout: 15))
+        sheet.buttons["关闭"].tap()
+        let backButton = app.navigationBars["笔记"].buttons.matching(NSPredicate(format: "label != %@", "分享笔记")).firstMatch
         XCTAssertTrue(backButton.waitForExistence(timeout: 15))
         backButton.tap()
         XCTAssertTrue(app.tabBars.buttons["首页"].waitForExistence(timeout: 15))

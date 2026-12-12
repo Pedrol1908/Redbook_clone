@@ -1,9 +1,12 @@
 import Foundation
 
-/// 官方网页数据源：让常驻的隐藏 WKWebView 加载官方页面，页面自己带签名拉数据，
-/// 我们读它的 __INITIAL_STATE__（状态没跟上时退回读渲染好的 DOM），再映射成现有的 Note / NoteDetail / Comment。
-/// 写操作（点赞 / 收藏 / 关注 / 评论）在同一个页面上下文里点官方按钮完成。
-final class WebViewClient: XHSAPI {
+protocol SearchProviding {
+    func searchPage(keyword: String, sort: String, onlyVideo: Bool, page: Int) async throws -> NotePage
+    func searchUsers(keyword: String) async throws -> [UserCard]
+    func searchTopics(keyword: String) async throws -> [TopicItem]
+}
+
+final class WebViewClient: XHSAPI, SearchProviding {
     private let bridge: XHSWebBridge
 
     init(bridge: XHSWebBridge) {
@@ -46,14 +49,25 @@ final class WebViewClient: XHSAPI {
 
     func searchNotes(keyword: String, page: Int) async throws -> NotePage {
         if keyword.isEmpty { return try await homeFeed(cursor: nil, page: page) }
-        guard let url = URL.xhsOfficialSearch(keyword: keyword) else { throw APIError.badURL }
-        guard await bridge.loadPage(url.absoluteString) else { throw APIError.transport(bridge.kernelText) }
-        var notes = Self.notes(fromCards: await bridge.readSearchCards(timeoutMs: 2500))
-        if notes.isEmpty {
-            notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 6000))
+        return try await searchPage(keyword: keyword, sort: "general", onlyVideo: false, page: page)
+    }
+
+    func searchPage(keyword: String, sort: String, onlyVideo: Bool, page: Int) async throws -> NotePage {
+        let url = bridge.searchURL(keyword: keyword, sort: sort, onlyVideo: onlyVideo)
+        guard !url.isEmpty else { throw APIError.badURL }
+        guard await bridge.loadPage(url, forceReload: page == 1) else {
+            throw APIError.transport(bridge.kernelText)
         }
-        guard !notes.isEmpty else { throw APIError.decoding("未读到搜索结果") }
-        return NotePage(notes: notes, page: page, hasMore: false)
+        try Task.checkCancellation()
+        // 筛选后页面可能只更新了列表，启动时的状态仍是综合结果。
+        let cards = await bridge.readDOMCards(timeoutMs: 5500, scrollPasses: page > 1 ? 1 : 0)
+        var notes = Self.notes(fromCards: cards)
+        if page == 1, notes.isEmpty {
+            notes = Self.notes(fromCards: await bridge.readSearchCards(timeoutMs: 1500))
+        }
+        try Task.checkCancellation()
+        if page == 1, notes.isEmpty { throw APIError.decoding("未读到搜索结果") }
+        return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
@@ -68,7 +82,7 @@ final class WebViewClient: XHSAPI {
         var json = try decode(raw)
         // 拿到的不是这篇（SPA 残留 / 页面还没切过去）就重载一次再读
         if NoteDetail(json: json)?.id != id {
-            _ = await bridge.loadPage(url)
+            _ = await bridge.loadPage(url, forceReload: true)
             raw = await bridge.readNoteDetailJSON(noteId: id)
             json = try decode(raw)
         }
@@ -78,15 +92,29 @@ final class WebViewClient: XHSAPI {
         return detail
     }
 
-    /// 评论点赞：点官方页面该条评论的 like 按钮
-    func toggleCommentLike(commentId: String) async -> Bool {
-        await bridge.toggleCommentLike(commentId: commentId)
+    private func verifyNote(_ noteID: String) async throws {
+        guard bridge.expectedUserID != nil else { throw APIError.signInRequired }
+        guard await bridge.ensureNotePage(noteId: noteID, token: NoteTokenStore.shared.token(for: noteID)) else {
+            throw APIError.transport("笔记尚未加载")
+        }
+        try await bridge.verifyFeedOwner()
     }
 
-    /// 回复某条评论：点它的「回复」再填内容发送
-    func replyToComment(commentId: String, text: String) async -> Bool {
-        let raw = await bridge.replyToComment(commentId: commentId, text: text)
+    func toggleCommentLike(noteId: String, commentId: String) async -> Bool {
+        do { try await verifyNote(noteId) } catch { return false }
+        return await bridge.toggleCommentLike(noteId: noteId, commentId: commentId)
+    }
+
+    func replyToComment(noteId: String, commentId: String, text: String) async -> Bool {
+        do { try await verifyNote(noteId) } catch { return false }
+        let raw = await bridge.postComment(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId),
+                                           text: text, replyTo: commentId)
         return raw.contains("\"ok\":true")
+    }
+
+    func relatedNotes(excluding id: String) async -> [Note] {
+        let raw = await bridge.readDOMCards(timeoutMs: 0)
+        return Self.notes(fromCards: raw).filter { $0.id != id }
     }
 
     /// 热搜词
@@ -94,73 +122,63 @@ final class WebViewClient: XHSAPI {
         await bridge.readHotSearch()
     }
 
-    func followingFeed() async throws -> NotePage {
-        try await channelFeed(name: "关注")
-    }
-
     func channels() async -> [String] {
         await bridge.readChannels()
     }
 
-    func channelFeed(name: String) async throws -> NotePage {
-        guard await bridge.loadPage(XHSWebBridge.defaultExploreURL) else {
+    func channelFeed(name: String, page: Int = 1, refreshing: Bool = false) async throws -> NotePage {
+        guard await bridge.loadPage(XHSWebBridge.defaultExploreURL, forceReload: refreshing) else {
             throw APIError.transport(bridge.kernelText)
         }
         try await bridge.verifyFeedOwner()
-        guard await bridge.selectChannel(name) else {
+        if page == 1, !(await bridge.selectChannel(name)) {
             throw APIError.decoding("官网未提供此频道")
         }
-        let raw = await bridge.readDOMCards(timeoutMs: 6500)
+        let raw = await bridge.readDOMCards(timeoutMs: 6500, scrollPasses: page == 1 ? 0 : 1)
         try Task.checkCancellation()
         try await bridge.verifyFeedOwner()
         let notes = Self.notes(fromCards: raw)
         guard !notes.isEmpty else { throw APIError.decoding("此频道还没有内容") }
-        return NotePage(notes: notes, page: 1, hasMore: false)
+        return NotePage(notes: notes, page: page, hasMore: bridge.expectedUserID != nil)
     }
 
     /// 带排序 / 只看视频的搜索
     func searchFiltered(keyword: String, sort: String, onlyVideo: Bool) async throws -> [Note] {
-        let url = await bridge.searchURL(keyword: keyword, sort: sort, onlyVideo: onlyVideo)
-        guard await bridge.loadPage(url) else {
-            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
-        }
-        var notes = Self.notes(fromCards: await bridge.readSearchCards())
-        if notes.isEmpty {
-            notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 12000))
-        }
-        return notes
+        try await searchPage(keyword: keyword, sort: sort, onlyVideo: onlyVideo, page: 1).notes
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {
-        // 确保停在详情页；已经在这就直接复用，不会重复整页加载
-        var url = "https://www.xiaohongshu.com/explore/\(noteId)"
-        if let token = NoteTokenStore.shared.token(for: noteId), !token.isEmpty {
-            url += "?xsec_token=\(token)&xsec_source=pc_feed"
+        guard await bridge.ensureNotePage(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId)) else {
+            throw APIError.transport("笔记未加载")
         }
-        _ = await bridge.loadPage(url)
-        let raw = await bridge.readCommentsWithReplies(
-            scrollTimes: cursor == nil ? 3 : 1,
-            timeoutMs: cursor == nil ? 12000 : 5000
-        )
-        let json = try decode(raw)
-        let list = json.first("list")?.arrayValue ?? []
+        let raw = await bridge.readCommentsWithReplies(noteId: noteId, cursor: cursor)
+        try Task.checkCancellation()
+        return try Self.commentPage(raw, previous: cursor)
+    }
+
+    static func commentPage(_ raw: String, previous: String?) throws -> CommentPage {
+        let json = try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        guard let list = json.first("list")?.arrayValue else { throw APIError.decoding("无法读取此笔记的评论") }
+        var seen = Set<String>()
         var comments: [Comment] = []
         for item in list {
-            // 新结构：{ comment: {...}, replies: [...] }；旧结构直接是评论对象
-            if let commentJSON = item.first("comment"), var comment = Comment(json: commentJSON) {
-                let replies = item.first("replies")?.arrayValue ?? []
-                comment.replies = replies.compactMap(Comment.init(json:))
-                comments.append(comment)
-            } else if let comment = Comment(json: item) {
-                comments.append(comment)
-            }
+            guard var comment = Comment(json: item.first("comment") ?? item),
+                  seen.insert(comment.id).inserted else { continue }
+            var replies = Set<String>()
+            let nested = item.first("replies")?.arrayValue?.compactMap(Comment.init(json:)) ?? []
+            comment.replies = (nested + comment.replies).filter { replies.insert($0.id).inserted }
+            comments.append(comment)
         }
         let next = json.first("cursor")?.stringValue
-        return CommentPage(comments: comments, cursor: next, hasMore: next != nil)
+        let more = json.first("hasMore", "has_more")?.boolValue != false && !comments.isEmpty &&
+            next?.isEmpty == false && next != previous
+        return CommentPage(comments: comments, cursor: more ? next : nil, hasMore: more)
     }
 
     func replies(noteId: String, commentId: String, cursor: String?) async throws -> CommentPage {
-        CommentPage(comments: [], cursor: nil, hasMore: false)
+        let page = try await comments(noteId: noteId, cursor: nil)
+        let nested = page.comments.first { $0.id == commentId }?.replies ?? []
+        return CommentPage(comments: nested, cursor: nil, hasMore: false)
     }
 
     /// 把桥读到的卡片数组（状态或 DOM）映射成 Note，并登记 xsec_token。
@@ -170,8 +188,9 @@ final class WebViewClient: XHSAPI {
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
               let items = json.arrayValue else { return [] }
         var notes: [Note] = []
+        var seen = Set<String>()
         for item in items {
-            guard let note = Note(json: item) else { continue }
+            guard let note = Note(json: item), seen.insert(note.id).inserted else { continue }
             if let token = item.first("xsecToken", "xsec_token")?.stringValue, !token.isEmpty {
                 NoteTokenStore.shared.set(token, for: note.id)
             }
@@ -192,21 +211,18 @@ final class WebViewClient: XHSAPI {
     }
 
     static func parseInteraction(_ raw: String) throws -> InteractionState {
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw APIError.decoding("互动结果解析失败：\(raw.prefix(120))")
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)),
+              json.first("ok")?.boolValue == true, json.first("changed")?.boolValue == true,
+              let state = json.first("state"), let liked = state.first("liked")?.boolValue,
+              let collected = state.first("collected")?.boolValue else {
+            throw APIError.transport("官网暂未确认此次操作，请刷新后查看。")
         }
-        if let ok = obj["ok"] as? Bool, ok == false {
-            throw APIError.transport("官方页面没找到操作入口（\(obj["reason"] as? String ?? "unknown")）")
-        }
-        let state = (obj["state"] as? [String: Any]) ?? obj
         return InteractionState(
-            isLiked: (state["liked"] as? Bool) ?? false,
-            isCollected: (state["collected"] as? Bool) ?? false,
-            isFollowed: (state["followed"] as? Bool) ?? false,
-            likeCount: CountParser.parse(state["likedCount"] as? String),
-            collectCount: CountParser.parse(state["collectedCount"] as? String),
-            commentCount: CountParser.parse(state["commentCount"] as? String)
+            isLiked: liked, isCollected: collected,
+            isFollowed: state.first("followed")?.boolValue ?? false,
+            likeCount: CountParser.parse(state.first("likedCount")),
+            collectCount: CountParser.parse(state.first("collectedCount")),
+            commentCount: CountParser.parse(state.first("commentCount"))
         )
     }
 }
@@ -215,39 +231,41 @@ final class WebViewClient: XHSAPI {
 
 extension WebViewClient: XHSWriteAPI {
     func toggleLike(noteId: String) async throws -> InteractionState {
+        try await verifyNote(noteId)
         let raw = await bridge.toggleLike(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId))
         return try Self.parseInteraction(raw)
     }
 
     func toggleCollect(noteId: String) async throws -> InteractionState {
+        try await verifyNote(noteId)
         let raw = await bridge.toggleCollect(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId))
-        // 官方点收藏会弹「选择专辑」，补一次确定，否则收藏不会真正落库
-        await bridge.confirmCollectIfNeeded()
         return try Self.parseInteraction(raw)
     }
 
     func toggleFollow(userId: String) async throws -> Bool {
+        guard let expected = bridge.expectedUserID, userId != expected else { throw APIError.signInRequired }
+        guard await bridge.loadPage("https://www.xiaohongshu.com/user/profile/\(userId)") else {
+            throw APIError.transport("无法打开个人主页")
+        }
+        try await bridge.verifyFeedOwner()
         let raw = await bridge.toggleFollow(userId: userId)
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw APIError.decoding("关注结果解析失败：\(raw.prefix(120))")
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)),
+              json.first("ok")?.boolValue == true, json.first("changed")?.boolValue == true,
+              let followed = json.first("followed")?.boolValue else {
+            throw APIError.transport("官网暂未确认关注状态，请刷新后查看。")
         }
-        if let ok = obj["ok"] as? Bool, ok == false {
-            throw APIError.transport("官方页面没找到关注按钮（\(obj["reason"] as? String ?? "unknown")）")
-        }
-        return (obj["followed"] as? Bool) ?? false
+        return followed
     }
 
     func postComment(noteId: String, text: String) async throws -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw APIError.transport("评论内容是空的") }
+        guard !trimmed.isEmpty else { throw APIError.transport("请输入评论") }
+        try await verifyNote(noteId)
         let raw = await bridge.postComment(noteId: noteId, token: NoteTokenStore.shared.token(for: noteId), text: trimmed)
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw APIError.decoding("评论结果解析失败：\(raw.prefix(120))")
+        guard raw.contains("\"ok\":true") else {
+            throw APIError.transport("官网暂未确认评论，请先刷新查看，避免重复发送。")
         }
-        if let ok = obj["ok"] as? Bool, ok { return true }
-        throw APIError.transport("评论没发出去（\(obj["reason"] as? String ?? "unknown")）")
+        return true
     }
 
     func searchUsers(keyword: String) async throws -> [UserCard] {
@@ -260,9 +278,9 @@ extension WebViewClient: XHSWriteAPI {
 
     /// 话题：从搜索结果笔记的正文 / 标题里抽 #名字[话题]#，按出现次数排序
     func searchTopics(keyword: String) async throws -> [TopicItem] {
-        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        guard await bridge.loadPage("https://www.xiaohongshu.com/search_result?keyword=\(encoded)") else { return [] }
-        let raw = await bridge.readSearchCards()
+        guard let url = URL.xhsOfficialSearch(keyword: keyword),
+              await bridge.loadPage(url.absoluteString) else { return [] }
+        let raw = await bridge.readSearchCards(timeoutMs: 3000)
         guard let data = raw.data(using: .utf8),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
               let items = json.arrayValue else { return [] }

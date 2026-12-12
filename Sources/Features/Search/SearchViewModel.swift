@@ -62,6 +62,55 @@ final class SearchViewModel {
     private(set) var searchUnavailable = false
     @ObservationIgnored private var requestID = UUID()
     var suggestions: [String] = []
+    private(set) var isPaging = false
+    private(set) var hasNext = false
+    private(set) var pageError: String?
+    private(set) var submittedQuery = ""
+    private var loadedIDs: Set<String> = []
+    private var page = 1
+
+    func editing(_ text: String) {
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) != submittedQuery else { return }
+        requestID = UUID()
+        submittedQuery = ""
+        isSearching = false
+        isPaging = false
+        hasNext = false
+        notes = []
+        users = []
+        topics = []
+        suggestions = []
+        errorText = nil
+        pageError = nil
+        searchUnavailable = false
+        requiresLogin = false
+    }
+
+    private func append(_ result: NotePage, media: MediaFilter) {
+        let fresh = result.notes.filter { loadedIDs.insert($0.id).inserted }
+        notes += fresh.filter { media == .all || ($0.isVideo ? media == .video : media == .image) }
+        hasNext = result.hasMore && !fresh.isEmpty
+        page = result.page
+        if !notes.isEmpty { errorText = nil }
+    }
+
+    func loadMore(client: any SearchProviding) async {
+        guard hasNext, scope == .notes, !isSearching, !isPaging, !submittedQuery.isEmpty else { return }
+        let id = requestID
+        let filter = media
+        isPaging = true
+        pageError = nil
+        defer { if requestID == id { isPaging = false } }
+        do {
+            let result = try await client.searchPage(keyword: submittedQuery, sort: sort.apiValue,
+                                                     onlyVideo: filter == .video, page: page + 1)
+            guard !Task.isCancelled, requestID == id else { return }
+            append(result, media: filter)
+        } catch {
+            guard !Task.isCancelled, requestID == id else { return }
+            pageError = "暂时无法加载更多结果"
+        }
+    }
 
     @ObservationIgnored private var historyStore: SearchHistoryStore?
     private(set) var history: [String] = []
@@ -87,7 +136,7 @@ final class SearchViewModel {
         hotWords = store?.hotWords() ?? []
     }
 
-    func submit(repository: NoteRepository, telemetry: Telemetry, client: WebViewClient? = nil) async {
+    func submit(repository: NoteRepository, telemetry: Telemetry, client: (any SearchProviding)? = nil) async {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
 
@@ -95,6 +144,14 @@ final class SearchViewModel {
         requestID = id
         let requestedScope = scope
         let requestedMedia = media
+        let requestedSort = sort
+        submittedQuery = query
+        suggestions = []
+        loadedIDs = []
+        hasNext = false
+        page = 1
+        pageError = nil
+        isPaging = false
         notes = []
         users = []
         topics = []
@@ -118,13 +175,18 @@ final class SearchViewModel {
         history = historyStore?.history() ?? []
         do {
             var resultNotes: [Note] = []
+            var firstPage: NotePage?
             var resultUsers: [UserCard] = []
             var resultTopics: [TopicItem] = []
             switch requestedScope {
             case .notes:
-                resultNotes = try await repository.search(keyword: query, page: 1)
-                if requestedMedia == .video { resultNotes = resultNotes.filter { $0.isVideo } }
-                if requestedMedia == .image { resultNotes = resultNotes.filter { !$0.isVideo } }
+                if let client {
+                    firstPage = try await client.searchPage(keyword: query, sort: requestedSort.apiValue,
+                                                            onlyVideo: requestedMedia == .video, page: 1)
+                } else {
+                    let items = try await repository.search(keyword: query, page: 1)
+                    firstPage = NotePage(notes: items, page: 1, hasMore: false)
+                }
             case .users:
                 if let client {
                     resultUsers = try await client.searchUsers(keyword: query)
@@ -136,7 +198,8 @@ final class SearchViewModel {
                 }
             }
             guard requestID == id, !Task.isCancelled else { return }
-            notes = resultNotes
+            if let firstPage { append(firstPage, media: requestedMedia) }
+            else { notes = resultNotes }
             users = resultUsers
             topics = resultTopics
             if notes.isEmpty, users.isEmpty, topics.isEmpty {
@@ -164,6 +227,8 @@ final class SearchViewModel {
         let raw = await bridge.readSearchSuggestions(keyword: keyword)
         guard let data = raw.data(using: .utf8),
               let list = try? JSONSerialization.jsonObject(with: data) as? [String] else { return }
+        guard !Task.isCancelled, keyword == self.keyword.trimmingCharacters(in: .whitespacesAndNewlines),
+              submittedQuery.isEmpty, !isSearching else { return }
         suggestions = list
     }
 
