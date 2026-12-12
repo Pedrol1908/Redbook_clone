@@ -1,198 +1,74 @@
 import SwiftUI
 
-/// 设置页：只放用户真正会用到的东西——账号、多账号、外观、关于。
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var environment
-    @State private var showLogin = false
+    @State private var loginMode: LoginView.Mode?
     @State private var isWorking = false
-    @State private var toast: String?
-    @State private var signerReport: String?
-    @State private var isSigning = false
-    @State private var diagReport: String?
-    @State private var isDiagnosing = false
+    @State private var message: String?
+    @State private var selfTest: String?
 
-    private var account: XHSAccount? { environment.account }
-    private var isLoggedIn: Bool { account?.isLoggedIn ?? false }
+    private var loginStatus: String {
+        if let account = environment.account {
+            return account.nickname.isEmpty ? "已登录" : account.nickname
+        }
+        if environment.browseSessionNeedsLogin { return "需要重新登录" }
+        return environment.currentAccountId == nil ? "未登录" : "待官网确认"
+    }
 
     var body: some View {
         @Bindable var settings = environment.settings
-
         List {
             Section("小红书账号") {
-                LabeledContent("登录状态", value: isLoggedIn ? (account?.nickname.isEmpty == false ? (account?.nickname ?? "已登录") : "已登录") : "未登录")
-
-                Button(isLoggedIn ? "切换账号" : "登录小红书") {
-                    Task {
-                        if isLoggedIn { await environment.beginAddAccount() }
-                        showLogin = true
+                LabeledContent("登录状态", value: loginStatus)
+                if environment.currentAccountId != nil {
+                    Button("刷新登录态") {
+                        isWorking = true
+                        Task {
+                            let confirmed = await environment.refreshAccount()
+                            message = confirmed ? "已确认当前账号" : "官网暂时无法确认此账号"
+                            isWorking = false
+                        }
                     }
-                }
-
-                Button("刷新登录态") {
-                    isWorking = true
-                    Task {
-                        let refreshed = await environment.refreshAccount(reloadPage: true)
-                        isWorking = false
-                        toast = refreshed ? "登录态已刷新" : "未能确认登录状态"
+                    .disabled(isWorking)
+                    if environment.browseSessionNeedsLogin {
+                        Button("重新登录") { loginMode = .reauthenticate }
                     }
+                    Button("退出登录", role: .destructive) { environment.logout() }
+                } else {
+                    Button("登录小红书") { loginMode = .signIn }
                 }
-                .disabled(isWorking)
-
-                Button("退出登录", role: .destructive) {
-                    isWorking = true
-                    Task {
-                        await environment.logout()
-                        isWorking = false
-                        toast = "已退出"
-                    }
-                }
-                .disabled(!isLoggedIn || isWorking)
-
-                if isWorking {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("处理中…")
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(Theme.Color.secondaryText)
-                    }
-                }
-
-                if let toast {
-                    Text(toast)
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                }
-
-                Text("登录态存在钥匙串里：官方会话 cookie 会被快照，下次打开 App 自动恢复，不用重新登录。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
+                if isWorking { ProgressView() }
+                if let message { Text(message).font(Theme.Typography.meta) }
             }
 
-            Section("多账号") {
-                if environment.savedAccounts.isEmpty {
-                    Text("还没有保存任何账号")
-                        .font(Theme.Typography.meta)
-                        .foregroundStyle(Theme.Color.secondaryText)
-                } else {
+            if !environment.savedAccounts.isEmpty {
+                Section {
                     ForEach(environment.savedAccounts) { item in
                         Button {
-                            Task {
-                                await environment.switchAccount(to: item.id)
-                                if environment.currentAccountId != item.id { toast = "切换失败，请检查网络或重新登录。" }
-                            }
+                            environment.switchAccount(to: item.id)
                         } label: {
-                            HStack(spacing: Theme.Spacing.s) {
+                            HStack(spacing: 12) {
                                 RemoteImage(url: item.avatarURL, maxPixel: 96, showsProgress: false)
                                     .frame(width: 32, height: 32)
                                     .clipShape(Circle())
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.nickname.isEmpty ? "小红书用户" : item.nickname)
-                                        .font(Theme.Typography.body)
-                                        .foregroundStyle(Theme.Color.primaryText)
-                                    if !item.redId.isEmpty {
-                                        Text(item.redId)
-                                            .font(Theme.Typography.meta)
-                                            .foregroundStyle(Theme.Color.secondaryText)
-                                    }
-                                }
-
+                                Text(item.nickname.isEmpty ? "小红书用户" : item.nickname)
+                                    .foregroundStyle(Theme.Color.primaryText)
                                 Spacer()
-
                                 if item.id == environment.currentAccountId {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Theme.Color.accent)
+                                    Image(systemName: "checkmark")
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
                         .swipeActions {
-                            Button("移除", role: .destructive) {
-                                Task { await environment.removeAccount(item.id) }
-                            }
+                            Button("移除", role: .destructive) { environment.removeAccount(item.id) }
                         }
                     }
+                    Button("添加账号") { loginMode = .signIn }
+                } header: {
+                    Text("切换账号")
+                } footer: {
+                    Text("每个账号使用独立的官网会话。退出或移除账号会清除本机对应的网页数据。")
                 }
-
-                Button("添加账号") {
-                    Task {
-                        await environment.beginAddAccount()
-                        showLogin = true
-                    }
-                }
-
-                Text("添加账号会先把当前账号的 cookie 存进钥匙串，再把网页退回未登录态。左滑可以移除。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-            }
-
-            Section("签名引擎（JavaScriptCore）") {
-                Button {
-                    isSigning = true
-                    signerReport = "运行中…"
-                    let cookieHeader = NativeSession.cookieHeader(NativeSession.cookies(for: environment.currentAccountId))
-                    Task.detached {
-                        let report = JSCSigner.shared.selfTest(cookieHeader: cookieHeader)
-                        await MainActor.run {
-                            signerReport = report
-                            isSigning = false
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isSigning { ProgressView().controlSize(.small) }
-                        Text("跑一次签名自检")
-                    }
-                }
-                .disabled(isSigning)
-
-                if let signerReport {
-                    Text(signerReport)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Theme.Color.secondaryText)
-                        .textSelection(.enabled)
-                }
-
-                Button("重置设备身份（换一个 a1）") {
-                    DeviceFingerprint.resetIdentity()
-                    toast = "已重置，下次请求用新设备身份"
-                }
-
-                Text("官方 fe-login 包的 635 个模块跑在 App 内的 JavaScriptCore 里，签名由官方代码自己算，不加载任何网页。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-            }
-
-            Section("原生接口自检") {
-                Button {
-                    isDiagnosing = true
-                    diagReport = "运行中…"
-                    let id = environment.currentAccountId ?? AccountVault.current()
-                    Task {
-                        let text = await NativeDiagnostics.report(accountId: id)
-                        await MainActor.run {
-                            diagReport = text
-                            isDiagnosing = false
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isDiagnosing { ProgressView().controlSize(.small) }
-                        Text("跑一次接口自检")
-                    }
-                }
-                .disabled(isDiagnosing)
-
-                if let diagReport {
-                    Text(diagReport)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Theme.Color.secondaryText)
-                        .textSelection(.enabled)
-                }
-
-                Text("查看登录阶段、会话状态和接口返回码。长按可复制。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
             }
 
             Section("外观") {
@@ -205,15 +81,20 @@ struct SettingsView: View {
             Section("关于") {
                 LabeledContent("版本", value: Self.versionText)
                 LabeledContent("接口来源", value: environment.kernel.displayName)
+                Button("自检") {
+                    selfTest = XhsSigner.selfTest()
+                }
+                if let selfTest {
+                    Text("纯 Swift 签名自检\n\(selfTest)\n本地固定向量仅用于回归检查。登录和推荐由官网处理。")
+                        .font(Theme.Typography.meta)
+                        .textSelection(.enabled)
+                }
                 LabeledContent("设计规范", value: "iOS 26 Liquid Glass")
-                Text("只做三件事：浏览笔记、看详情评论、手机号登录。发布、私信、直播、购物都不在范围内。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
             }
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showLogin) { LoginView() }
+        .sheet(item: $loginMode) { LoginView(mode: $0) }
     }
 
     static var versionText: String {

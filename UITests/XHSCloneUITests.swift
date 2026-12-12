@@ -66,8 +66,9 @@ final class XHSCloneUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 15))
     }
 
-    func testOfficialVerificationAndScanStayInLoginWindow() {
-        let app = launch()
+    func testOfficialLoginSupportsPageSwitchAndCancel() {
+        let app = XCUIApplication()
+        app.launch()
         let profile = app.tabBars.buttons["我"]
         XCTAssertTrue(profile.waitForExistence(timeout: 15))
         profile.tap()
@@ -76,33 +77,29 @@ final class XHSCloneUITests: XCTestCase {
         XCTAssertTrue(signIn.waitForExistence(timeout: 15))
         signIn.tap()
 
-        let phone = app.textFields["login-phone-field"]
-        XCTAssertTrue(phone.waitForExistence(timeout: 15))
-        app.buttons["官方验证登录"].tap()
-
-        XCTAssertTrue(app.staticTexts["官方验证面板"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["手机号登录"].exists)
-        XCTAssertTrue(app.buttons["完成"].exists)
-        app.buttons["返回手机号表单"].tap()
-        XCTAssertTrue(phone.waitForExistence(timeout: 10))
-
-        app.buttons["切换到扫码登录"].tap()
-        XCTAssertTrue(app.staticTexts["扫码登录"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["当前为样例模式"].exists)
-        XCTAssertFalse(app.buttons["完成"].exists)
-        XCTAssertFalse(app.webViews.firstMatch.exists)
-        app.buttons["返回手机号表单"].tap()
-        XCTAssertTrue(phone.waitForExistence(timeout: 10))
+        let navigation = app.navigationBars["小红书官方登录"]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.textFields["login-phone-field"].exists)
+        XCTAssertFalse(navigation.buttons["完成"].exists)
+        let mobile = app.buttons["手机版"].firstMatch
+        XCTAssertTrue(mobile.waitForExistence(timeout: 10))
+        mobile.tap()
+        let desktop = app.buttons["桌面版"].firstMatch
+        XCTAssertTrue(desktop.waitForExistence(timeout: 10))
+        desktop.tap()
+        XCTAssertTrue(mobile.waitForExistence(timeout: 10))
+        navigation.buttons["关闭"].tap()
+        XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+        XCTAssertFalse(navigation.exists)
     }
 
-    /// 真实启动路径：native 内核 + 钥匙串 + 启动恢复，全部都要跑一遍，不能崩。
-    /// 之前的冒烟测试只跑 fixture，覆盖不到这条路。
+    /// 覆盖正式启动时的 WebKit 挂载和账号恢复。
     func testRealLaunchDoesNotCrash() throws {
         let app = XCUIApplication()
         app.launchArguments = []
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "真实启动路径一打开就崩了")
-        // 等启动恢复跑完：native 内核恢复 cookie 与本地账号
         sleep(20)
         XCTAssertEqual(app.state, .runningForeground, "启动恢复过程中崩了")
     }

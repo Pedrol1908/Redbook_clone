@@ -6,56 +6,36 @@ struct RootTabView: View {
     }
 
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.scenePhase) private var scenePhase
-
-    @State private var mountWebView = false
-
-    private var isUITest: Bool { ProcessInfo.processInfo.arguments.contains("-xhsclone-uitest") }
 
     var body: some View {
         @Bindable var env = environment
-
-        TabView(selection: $env.selectedTab) {
-            Tab("首页", systemImage: "house", value: AppTab.feed) {
-                FeedView()
+        ZStack {
+            if environment.kernel.kind == .web && !environment.safeMode {
+                // 保持正常视口，让页面自身完成图片和推荐列表的按需加载。
+                ZStack {
+                    WebViewHost(bridge: environment.feedBridge)
+                    WebViewHost(bridge: environment.webBridge)
+                }
+                .id(environment.dataSourceVersion)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
-
-            Tab("我", systemImage: "person", value: AppTab.profile) {
-                ProfileView()
+            TabView(selection: $env.selectedTab) {
+                Tab("首页", systemImage: "house", value: AppTab.feed) {
+                    FeedView().id(environment.dataSourceVersion)
+                }
+                Tab("我", systemImage: "person", value: AppTab.profile) {
+                    ProfileView().id(environment.dataSourceVersion)
+                }
             }
-        }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .overlay {
-            if mountWebView && !isUITest && !environment.safeMode {
-                // 必须给正常视口：1×1 会让官方页面的懒加载与无限滚动失效
-                WebViewHost(bridge: environment.webBridge)
-                    .frame(width: 390, height: 844)
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .clipped()
-                    .accessibilityHidden(true)
-            }
+            .tabBarMinimizeBehavior(.onScrollDown)
         }
         .overlay(alignment: .top) {
             if environment.safeMode { safeModeBanner }
         }
-        .onAppear { CrashReporter.mark("root appear kernel=\(environment.kernel.kind.rawValue)") }
         .task {
-            guard !isUITest else { return }
-            guard !environment.safeMode else { return }
-            // M0：只有网页兜底内核才挂 WKWebView；native 内核启动到首页全程零 WebView。
-            mountWebView = environment.kernel.kind == .web
-            await environment.bootstrap()
-        }
-        .onChange(of: environment.safeMode) { _, isSafe in
-            if !isSafe {
-                mountWebView = environment.kernel.kind == .web
-                Task { await environment.bootstrap() }
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase != .active, mountWebView else { return }
-            Task { await environment.webBridge.snapshotCookies() }
+            if environment.kernel.kind == .web { await environment.bootstrap() }
         }
     }
 

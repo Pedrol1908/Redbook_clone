@@ -77,10 +77,7 @@ struct ProfileView: View {
                 await loadMyNotes()
                 reloadLocal()
             }
-            .task {
-                if environment.account == nil {
-                    await environment.refreshAccount(reloadPage: false)
-                }
+            .task(id: account?.userId) {
                 await loadMyNotes()
                 reloadLocal()
             }
@@ -91,7 +88,9 @@ struct ProfileView: View {
                     Task { await loadMyNotes() }
                 }
             }
-            .sheet(isPresented: $showLogin) { LoginView() }
+            .sheet(isPresented: $showLogin) {
+                LoginView(mode: environment.currentAccountId == nil ? .signIn : .reauthenticate)
+            }
         }
     }
 
@@ -309,6 +308,7 @@ struct ProfileView: View {
         isLoadingNotes = true
         notesError = nil
         let raw = await environment.webBridge.readProfileNotes(userId: account.userId)
+        guard !Task.isCancelled, account.userId == environment.currentAccountId else { return }
         myNotes = WebViewClient.notes(fromCards: raw)
         isLoadingNotes = false
     }
@@ -324,15 +324,15 @@ struct ProfileView: View {
                         .foregroundStyle(Theme.Color.secondaryText)
                 }
 
-            Text("未登录")
+            Text(environment.currentAccountId == nil ? "未登录" : "官网尚未确认账号")
                 .font(Theme.Typography.title)
 
-            Text("登录后这里显示账号头像、昵称、小红书号、简介、关注与粉丝，以及你主页的笔记。")
+            Text("使用小红书官网登录后，这里会显示你的资料和笔记，首页会加载该账号的推荐。")
                 .font(Theme.Typography.meta)
                 .foregroundStyle(Theme.Color.secondaryText)
                 .multilineTextAlignment(.center)
 
-            Button("登录小红书") { showLogin = true }
+            Button(environment.currentAccountId == nil ? "登录小红书" : "重新登录") { showLogin = true }
                 .buttonStyle(.borderedProminent)
 
             NavigationLink {

@@ -85,7 +85,7 @@ struct SearchView: View {
             }
             .onChange(of: environment.dataSourceVersion) { _, _ in
                 let keyword = model.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !keyword.isEmpty, !environment.isAddingAccount else { return }
+                guard !keyword.isEmpty else { return }
                 Task { await submit() }
             }
             .navigationTitle("搜索")

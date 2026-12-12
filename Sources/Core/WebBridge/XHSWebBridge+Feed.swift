@@ -34,22 +34,6 @@ extension XHSWebBridge {
         return raw.contains("\"ok\":true")
     }
 
-    /// 关注流：官方首页的「关注」频道
-    func loadFollowFeed() async -> Bool {
-        _ = await loadPage("https://www.xiaohongshu.com/explore?channel_type=follow")
-        let clicked = await selectChannel("关注")
-        if !clicked {
-            await perform("""
-            const nodes = Array.from(document.querySelectorAll('a, button, span, div'));
-            const hit = nodes.find(function (n) { return (n.innerText || '').trim() === '关注' && n.offsetParent !== null; });
-            if (hit) { hit.click(); }
-            await new Promise(function (r) { setTimeout(r, 1500); });
-            return JSON.stringify({ ok: !!hit });
-            """)
-        }
-        return true
-    }
-
     // MARK: - 搜索
 
     /// 热搜榜：优先读页面状态，读不到再读 DOM
@@ -70,7 +54,7 @@ extension XHSWebBridge {
         if (!words.length) {
           const nodes = Array.from(document.querySelectorAll('.hot-search-item, .hot-item, .trending-item, .hotword'));
           for (const node of nodes) {
-            const t = (node.innerText || '').trim().split('\n')[0];
+            const t = (node.innerText || '').trim().split('\\n')[0];
             if (t && t.length <= 24) { words.push(t); }
           }
         }
@@ -83,8 +67,8 @@ extension XHSWebBridge {
 
     /// 带筛选的搜索：sort = general / time_descending / popularity_descending；onlyVideo 走 type=51
     func searchURL(keyword: String, sort: String, onlyVideo: Bool) -> String {
-        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        var url = "https://www.xiaohongshu.com/search_result?keyword=\(encoded)&source=web_search_result_notes"
+        guard let search = URL.xhsOfficialSearch(keyword: keyword) else { return "" }
+        var url = search.absoluteString + "&source=web_search_result_notes"
         if onlyVideo { url += "&type=51" }
         switch sort {
         case "time_descending": url += "&sort=time_descending"

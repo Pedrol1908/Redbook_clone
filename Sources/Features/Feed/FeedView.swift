@@ -45,7 +45,7 @@ struct FeedView: View {
                         }
                     }
                     content
-                    if feedClient == nil, !model.visibleNotes.isEmpty {
+                    if !model.visibleNotes.isEmpty, feedClient == nil || model.hasMore || model.paginationFailure != nil {
                         paginationFooter
                     }
                 }
@@ -75,6 +75,7 @@ struct FeedView: View {
             }
             .refreshable { await refresh() }
             .task(id: selection) {
+                guard !environment.safeMode else { return }
                 let requested = selection
                 let client = feedClient
                 await model.load(requested, repository: environment.repository, client: client)
@@ -138,6 +139,8 @@ struct FeedView: View {
             } else if hasAccount {
                 Button("重试账号推荐") { Task { await refresh() } }
                     .disabled(model.isLoading)
+            } else {
+                Button("登录小红书") { loginMode = .signIn }
             }
         }
         .font(Theme.Typography.meta)
@@ -146,7 +149,14 @@ struct FeedView: View {
     // MARK: - 频道
 
     private var visibleChannels: [FeedChannel] {
-        environment.kernel.kind == .web ? FeedChannel.allCases : [.recommend]
+        guard environment.kernel.kind == .web, hasAccount else { return [.recommend] }
+        return FeedChannel.allCases.filter { item in
+            switch item {
+            case .recommend: return true
+            case .following: return model.channels.contains("关注")
+            case .city: return cityName != "同城" && model.channels.contains(cityName)
+            }
+        }
     }
 
     private var channelSegments: some View {
@@ -208,7 +218,7 @@ struct FeedView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 18) {
-                    ForEach(model.channels, id: \.self) { name in
+                    ForEach(model.channels.filter { $0 != "关注" }, id: \.self) { name in
                         Button {
                             model.channel = .recommend
                             model.selectedChannel = name
@@ -242,7 +252,7 @@ struct FeedView: View {
     // MARK: - 内容
 
     private var feedClient: WebViewClient? {
-        environment.kernel.kind == .web ? environment.webClient : nil
+        environment.kernel.kind == .web ? WebViewClient(bridge: environment.feedBridge) : nil
     }
 
     private var selection: FeedViewModel.Selection {
@@ -272,14 +282,15 @@ struct FeedView: View {
                     .font(Theme.Typography.meta)
                     .foregroundStyle(Theme.Color.secondaryText)
                     .multilineTextAlignment(.center)
-                if failure.requiresLogin {
-                    Button(hasAccount ? "重新登录" : "登录小红书") {
-                        loginMode = hasAccount ? .reauthenticate : .signIn
+                if failure.requiresLogin || (!hasAccount && feedClient != nil) {
+                    Button(environment.currentAccountId != nil ? "重新登录" : "登录小红书") {
+                        loginMode = environment.currentAccountId != nil ? .reauthenticate : .signIn
                     }
                     .buttonStyle(.borderedProminent)
-                } else {
+                }
+                if !failure.requiresLogin || environment.currentAccountId != nil {
                     Button("重试") { Task { await refresh() } }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -363,7 +374,8 @@ struct FeedView: View {
         guard model.hasMore, !model.isLoadingMore else { return }
         let requested = selection
         let repository = environment.repository
-        Task { await model.loadMore(requested, repository: repository) }
+        let client = feedClient
+        Task { await model.loadMore(requested, repository: repository, client: client) }
     }
 
     private func noteLink(_ note: Note) -> String {

@@ -135,6 +135,7 @@ struct VideoPlayerView: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var model = VideoPlayerModel()
     @State private var showOfficial = false
+    @State private var playerBridge: XHSWebBridge?
     @State private var isFullscreen = false
 
     private let speeds: [Double] = [0.5, 1, 1.5, 2]
@@ -181,18 +182,18 @@ struct VideoPlayerView: View {
         .fullScreenCover(isPresented: $isFullscreen) {
             fullscreenPlayer
         }
-        .sheet(isPresented: $showOfficial) {
+        .sheet(isPresented: $showOfficial, onDismiss: { playerBridge = nil }) {
             NavigationStack {
-                WebViewHost(bridge: environment.webBridge)
-                    .onAppear { environment.webBridge.userFacingActive = true }
-                    .onDisappear { environment.webBridge.userFacingActive = false }
-                    .navigationTitle("官方播放器")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("关闭") { showOfficial = false }
+                if let playerBridge, let officialURL {
+                    WebViewHost(bridge: playerBridge, initialURL: officialURL.absoluteString)
+                        .navigationTitle("官方播放器")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("关闭") { showOfficial = false }
+                            }
                         }
-                    }
+                }
             }
         }
     }
@@ -308,10 +309,10 @@ struct VideoPlayerView: View {
     }
 
     private func openOfficial() {
-        guard let officialURL else { return }
-        Task {
-            _ = await environment.webBridge.loadPage(officialURL.absoluteString)
-            showOfficial = true
-        }
+        guard XHSWebBridge.isOfficialPage(officialURL) else { return }
+        let browser = XHSWebBridge(dataStore: environment.webBridge.dataStore)
+        browser.userFacingActive = true
+        playerBridge = browser
+        showOfficial = true
     }
 }

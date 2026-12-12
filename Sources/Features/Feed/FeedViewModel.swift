@@ -96,17 +96,25 @@ final class FeedViewModel {
             var seen: Set<String> = []
             notes = result.notes.filter { seen.insert($0.id).inserted }
             loadedSelection = selection
-            hasMore = client == nil && result.hasMore && !notes.isEmpty
+            hasMore = (client == nil || Self.usesCursorFeed(selection)) && result.hasMore && !notes.isEmpty
             accountFeedFailure = result.accountFeedFailure
             nextPage = 2
             feedCursor = result.cursor
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
             failure = BrowseFailure(error, fallback: "暂时无法加载信息流，请重试。")
+            if client != nil, failure?.requiresLogin == true { clearUnverifiedFeed() }
         }
     }
 
-    func loadMore(_ selection: Selection, repository: NoteRepository) async {
+    private func clearUnverifiedFeed() {
+        notes = []
+        loadedSelection = nil
+        hasMore = false
+        feedCursor = nil
+    }
+
+    func loadMore(_ selection: Selection, repository: NoteRepository, client: WebViewClient? = nil) async {
         guard !Task.isCancelled, loadedSelection == selection, hasMore, !isLoading, !isLoadingMore else { return }
         let id = requestID
         let requestedPage = nextPage
@@ -119,7 +127,9 @@ final class FeedViewModel {
         do {
             // 推荐频道优先走 cursor 型推荐流；拿不到 cursor 时自动退回 page 翻页。
             let result: NotePage
-            if Self.usesCursorFeed(selection) {
+            if let client, Self.usesCursorFeed(selection) {
+                result = try await client.homeFeed(cursor: feedCursor, page: requestedPage)
+            } else if Self.usesCursorFeed(selection) {
                 result = try await repository.feedPage(cursor: feedCursor, page: requestedPage)
             } else {
                 result = try await repository.searchPage(keyword: selection.topic, page: requestedPage)
@@ -138,6 +148,10 @@ final class FeedViewModel {
         } catch {
             guard requestID == id, !Task.isCancelled else { return }
             paginationFailure = BrowseFailure(error, fallback: "暂时无法加载更多内容。")
+            if client != nil, paginationFailure?.requiresLogin == true {
+                clearUnverifiedFeed()
+                failure = paginationFailure
+            }
         }
     }
 
@@ -145,7 +159,7 @@ final class FeedViewModel {
         guard channelsVersion != sourceVersion else { return }
         let list = await client?.channels() ?? []
         guard !Task.isCancelled else { return }
-        channels = list.isEmpty ? Self.fallbackKeywords : list
+        channels = client == nil ? Self.fallbackKeywords : ["推荐"] + list.filter { $0 != "推荐" }
         channelsVersion = sourceVersion
     }
 
@@ -172,14 +186,13 @@ final class FeedViewModel {
             case .city:
                 return try await client.channelFeed(name: selection.city)
             case .recommend:
-                if selection.topic != "推荐" {
-                    let page = try await client.channelFeed(name: selection.topic)
-                    if !page.notes.isEmpty { return page }
-                }
+                if selection.topic != "推荐" { return try await client.channelFeed(name: selection.topic) }
+                if refreshing { return try await client.refreshFeed() }
+                return try await client.homeFeed(cursor: nil, page: 1)
             }
         }
 
-        if selection.topic == "推荐", client == nil || refreshing {
+        if selection.topic == "推荐" {
             return try await repository.refreshFeedPage()
         }
         return try await repository.searchPage(keyword: selection.topic, page: 1)

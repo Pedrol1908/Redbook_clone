@@ -10,29 +10,50 @@ final class WebViewClient: XHSAPI {
         self.bridge = bridge
     }
 
-    func searchNotes(keyword: String, page: Int) async throws -> NotePage {
-        let useFeed = keyword.isEmpty || keyword == "推荐"
-        let url: String
-        if useFeed {
-            url = XHSWebBridge.defaultExploreURL
-        } else {
-            let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-            url = "https://www.xiaohongshu.com/search_result?keyword=\(encoded)"
+    func homeFeed(cursor: String?, page: Int) async throws -> NotePage {
+        // 频道切换有时不改变 URL。回到推荐时重新打开官网首页，翻页时继续滚动同一页。
+        guard await bridge.loadPage(XHSWebBridge.defaultExploreURL, forceReload: page == 1) else {
+            throw APIError.transport(bridge.kernelText)
         }
-        guard await bridge.loadPage(url) else {
-            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
+        return try await currentRecommendations(page: page)
+    }
+
+    func refreshFeed() async throws -> NotePage {
+        try await homeFeed(cursor: nil, page: 1)
+    }
+
+    func currentRecommendations(page: Int) async throws -> NotePage {
+        let isGuest = bridge.expectedUserID == nil
+        try await bridge.verifyFeedOwner()
+        try Task.checkCancellation()
+        // 官网会在页面渲染后更新推荐顺序，优先采用页面中实际展示的笔记。
+        var cards = await bridge.readDOMCards(timeoutMs: 6000, scrollPasses: page > 1 ? 1 : 0)
+        if page == 1, cards == "[]" {
+            cards = await bridge.readFeedCards(timeoutMs: 1500)
         }
-        var raw = useFeed ? await bridge.readFeedCards() : await bridge.readSearchCards()
-        var notes = Self.notes(fromCards: raw)
-        if notes.isEmpty {
-            // 状态对象不一定随 Vue 页面更新；直接读已经渲染的 note-item。
-            raw = await bridge.readDOMCards()
-            notes = Self.notes(fromCards: raw)
-        }
+        try Task.checkCancellation()
+        try await bridge.verifyFeedOwner()
+        var notes = Self.notes(fromCards: cards)
         guard !notes.isEmpty else {
-            throw APIError.decoding("页面已就绪但状态与 DOM 都没读到笔记，请到设置 → 网页数据源探针 → DOM计数 看看选择器是否命中")
+            if isGuest { throw APIError.signInRequired }
+            throw APIError.decoding("官网暂未显示推荐笔记")
         }
-        return NotePage(notes: notes, page: page, hasMore: !notes.isEmpty)
+        if isGuest {
+            for index in notes.indices { notes[index].isFromPublicFeed = true }
+        }
+        return NotePage(notes: notes, page: page, hasMore: !isGuest)
+    }
+
+    func searchNotes(keyword: String, page: Int) async throws -> NotePage {
+        if keyword.isEmpty { return try await homeFeed(cursor: nil, page: page) }
+        guard let url = URL.xhsOfficialSearch(keyword: keyword) else { throw APIError.badURL }
+        guard await bridge.loadPage(url.absoluteString) else { throw APIError.transport(bridge.kernelText) }
+        var notes = Self.notes(fromCards: await bridge.readSearchCards(timeoutMs: 2500))
+        if notes.isEmpty {
+            notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 6000))
+        }
+        guard !notes.isEmpty else { throw APIError.decoding("未读到搜索结果") }
+        return NotePage(notes: notes, page: page, hasMore: false)
     }
 
     func noteDetail(id: String) async throws -> NoteDetail {
@@ -73,40 +94,28 @@ final class WebViewClient: XHSAPI {
         await bridge.readHotSearch()
     }
 
-    /// 关注流
     func followingFeed() async throws -> NotePage {
-        guard await bridge.loadFollowFeed() else {
-            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
-        }
-        var notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 14000, scrollPasses: 1))
-        if notes.isEmpty {
-            notes = Self.notes(fromCards: await bridge.readFeedCards())
-        }
-        guard !notes.isEmpty else {
-            throw APIError.decoding("关注流没有内容（可能还没关注人，或登录态失效）")
-        }
-        return NotePage(notes: notes, page: 1, hasMore: true)
+        try await channelFeed(name: "关注")
     }
 
-    /// 官方首页频道
     func channels() async -> [String] {
         await bridge.readChannels()
     }
 
-    /// 切频道后读卡片
     func channelFeed(name: String) async throws -> NotePage {
         guard await bridge.loadPage(XHSWebBridge.defaultExploreURL) else {
-            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
+            throw APIError.transport(bridge.kernelText)
         }
-        _ = await bridge.selectChannel(name)
-        var notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 14000, scrollPasses: 1))
-        if notes.isEmpty {
-            notes = Self.notes(fromCards: await bridge.readFeedCards())
+        try await bridge.verifyFeedOwner()
+        guard await bridge.selectChannel(name) else {
+            throw APIError.decoding("官网未提供此频道")
         }
-        guard !notes.isEmpty else {
-            throw APIError.decoding("频道「\(name)」没读到内容")
-        }
-        return NotePage(notes: notes, page: 1, hasMore: true)
+        let raw = await bridge.readDOMCards(timeoutMs: 6500)
+        try Task.checkCancellation()
+        try await bridge.verifyFeedOwner()
+        let notes = Self.notes(fromCards: raw)
+        guard !notes.isEmpty else { throw APIError.decoding("此频道还没有内容") }
+        return NotePage(notes: notes, page: 1, hasMore: false)
     }
 
     /// 带排序 / 只看视频的搜索
@@ -120,21 +129,6 @@ final class WebViewClient: XHSAPI {
             notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 12000))
         }
         return notes
-    }
-
-    /// 刷新首页：整页重载后往下滚几屏，取最新加载的一批卡片
-    func refreshFeed() async throws -> NotePage {
-        guard await bridge.loadPage(XHSWebBridge.defaultExploreURL) else {
-            throw APIError.transport("页面未就绪（\(bridge.kernelText)）")
-        }
-        var notes = Self.notes(fromCards: await bridge.readDOMCards(timeoutMs: 20000, scrollPasses: 4, takeLast: 24))
-        if notes.isEmpty {
-            notes = Self.notes(fromCards: await bridge.readFeedCards())
-        }
-        guard !notes.isEmpty else {
-            throw APIError.decoding("刷新没读到笔记，请到设置 → 网页数据源探针 → DOM计数 看看选择器")
-        }
-        return NotePage(notes: notes, page: 1, hasMore: true)
     }
 
     func comments(noteId: String, cursor: String?) async throws -> CommentPage {
@@ -177,12 +171,11 @@ final class WebViewClient: XHSAPI {
               let items = json.arrayValue else { return [] }
         var notes: [Note] = []
         for item in items {
-            if let id = item.first("id")?.stringValue ?? item.first("noteId")?.stringValue,
-               let token = item.first("xsecToken")?.stringValue, !token.isEmpty {
-                NoteTokenStore.shared.set(token, for: id)
+            guard let note = Note(json: item) else { continue }
+            if let token = item.first("xsecToken", "xsec_token")?.stringValue, !token.isEmpty {
+                NoteTokenStore.shared.set(token, for: note.id)
             }
-            let card = item.first("noteCard") ?? item
-            if let note = Note(json: card) { notes.append(note) }
+            notes.append(note)
         }
         return notes
     }

@@ -116,24 +116,21 @@ final class RelayKernel: NativeKernel {
     func logout() async {}
 }
 
-/// 网页兜底内核：仅调试/旧版本回退用，会挂 WKWebView。
+/// 官方站点管理会话，SwiftUI 使用页面返回的内容。
 final class WebKernel: NativeKernel {
     let kind: KernelKind = .web
     let isReady = true
     private let bridge: XHSWebBridge
-    private let accountStore: AccountStore
-
-    init(bridge: XHSWebBridge, accountStore: AccountStore) {
+    init(bridge: XHSWebBridge) {
         self.bridge = bridge
-        self.accountStore = accountStore
     }
 
-    var displayName: String { "网页兜底内核（WKWebView）" }
+    var displayName: String { "小红书官网 · WebKit" }
     func start() async {
         _ = await bridge.waitUntilMounted(timeout: 8)
     }
     func makeBrowseAPI() -> any XHSAPI { WebViewClient(bridge: bridge) }
-    func loadAccount() async -> XHSAccount? { accountStore.load() }
+    func loadAccount() async -> XHSAccount? { await bridge.accountOnPage() }
     func cookies() -> [HTTPCookie] { [] }
     func logout() async {
         await bridge.logout()

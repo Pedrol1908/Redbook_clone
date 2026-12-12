@@ -2,307 +2,123 @@ import Foundation
 import Observation
 import WebKit
 
-/// 借官方网页的登录态与签名取数据。
-/// 原理：WKWebView 加载 www.xiaohongshu.com，页面自己带签名拉数据，我们只读它的 __INITIAL_STATE__。
-///
-/// 实现要点：
-/// - 用 callAsyncJavaScript（脚本当作 async 函数体，可 await）；evaluateJavaScript 不认 Promise；
-/// - 脚本跑在 .page 内容世界；
-/// - 必须用桌面 UA：手机 UA 下网页版不给登录入口；
-/// - 不改写页面原型；
-/// - 多个 WebViewHost 可以同时挂载（根视图常驻一个、弹窗里一个），桥取最近挂载的那个；
-/// - 登录态：官方会话 cookie 有一部分是「会话 cookie」，进程退出就丢，
-///   所以快照进钥匙串（CookieVault）、启动时再塞回 WKWebsiteDataStore。
 @Observable
 final class XHSWebBridge: NSObject {
     static let defaultExploreURL = "https://www.xiaohongshu.com/explore"
-    /// 桌面 UA：手机 UA 下小红书网页版只提示下载 App，没有登录入口
-    static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-
-    private final class WeakBox {
-        weak var value: WKWebView?
-        init(_ value: WKWebView) { self.value = value }
-    }
-
-    private var boxes: [WeakBox] = []
-    private var webView: WKWebView? { boxes.compactMap(\.value).last }
-
+    let dataStore: WKWebsiteDataStore
+    let expectedUserID: String?
+    @ObservationIgnored private weak var webView: WKWebView?
+    @ObservationIgnored private var navigation: WKNavigation?
+    @ObservationIgnored var accountChanged: (@MainActor (XHSAccount?) -> Void)?
     private(set) var isLoaded = false
-    var kernelText: String = "未挂载"
-
-    // MARK: - 统计与空闲休眠
-
     private(set) var isAsleep = false
-    /// 有可见的网页界面（登录页 / 调试页）时不要休眠，否则用户正在操作页面会被刷掉
+    private(set) var loadFailed = false
+    private(set) var kernelText = "未挂载"
+    private(set) var host = "www.xiaohongshu.com"
+    private var requestedURL: String?
     var userFacingActive = false
-    /// 空闲多久后把隐藏 WebView 挂到 about:blank，省内存与电量
     var idleTimeout: TimeInterval = 90
-    private var idleTask: Task<Void, Never>?
-
-    /// cookie 是否已经从钥匙串恢复过；没恢复之前不发起页面加载，否则第一页就是未登录态。
-    /// 当前 WebView 停在哪个地址（同地址不重复加载）
-    private var currentURLString: String = ""
-    private var cookiesRestored = false
-    private var restoreTask: Task<Void, Never>?
-    private var pendingURLString: String?
+    @ObservationIgnored private var idleTask: Task<Void, Never>?
 
     @MainActor
-    func attach(_ webView: WKWebView) {
-        boxes.removeAll { $0.value == nil || $0.value === webView }
-        boxes.append(WeakBox(webView))
-        webView.navigationDelegate = self
-        isLoaded = false
-        kernelText = "加载中…"
-        load()
+    init(dataStore: WKWebsiteDataStore, expectedUserID: String? = nil) {
+        self.dataStore = dataStore
+        self.expectedUserID = expectedUserID
     }
 
-    func detach(_ webView: WKWebView? = nil) {
-        if let webView {
-            boxes.removeAll { $0.value == nil || $0.value === webView }
-        } else {
-            boxes.removeAll { $0.value == nil }
-        }
-        if self.webView == nil {
-            isLoaded = false
-            kernelText = "未挂载"
-        }
+    static func isOfficialPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        return host == "xiaohongshu.com" || host.hasSuffix(".xiaohongshu.com")
+    }
+
+    @MainActor
+    func attach(_ view: WKWebView) {
+        webView = view
+        view.navigationDelegate = self
+        navigation = nil
+        requestedURL = nil
+        isAsleep = false
+        isLoaded = false
+        loadFailed = false
+        kernelText = "已挂载"
+    }
+
+    @MainActor
+    func detach(_ view: WKWebView) {
+        guard webView === view else { return }
+        idleTask?.cancel()
+        webView = nil
+        navigation = nil
+        isLoaded = false
+        kernelText = "未挂载"
     }
 
     @MainActor
     func load(_ urlString: String = XHSWebBridge.defaultExploreURL) {
-        guard let webView, let url = URL(string: urlString) else { return }
+        guard let webView, let url = URL(string: urlString), Self.isOfficialPage(url) else { return }
+        requestedURL = urlString
         isLoaded = false
         isAsleep = false
-        currentURLString = urlString
-        touch()
+        loadFailed = false
         kernelText = "加载中…"
-        if cookiesRestored {
-            webView.load(URLRequest(url: url))
-            return
-        }
-        // cookie 还没恢复：先记下要去的地址，恢复完再加载
-        pendingURLString = urlString
-        guard restoreTask == nil else { return }
-        restoreTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.restoreCookiesIfNeeded()
-            self.restoreTask = nil
-            self.resumePendingLoad()
-        }
+        touch()
+        navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
     }
 
-    @MainActor
-    private func resumePendingLoad() {
-        guard let pending = pendingURLString else { return }
-        pendingURLString = nil
-        load(pending)
-    }
-
-    // MARK: - 登录态持久化（桥只负责搬运 cookie，存哪儿由 AppEnvironment 决定）
-
-    /// 启动时由 AppEnvironment 注入：当前账号要恢复的 cookie
-    var cookieProvider: (() async -> [HTTPCookie])?
-    /// cookie 快照交给 AppEnvironment 落盘
-    var cookieSink: (([HTTPCookie]) async -> Void)?
-
-    /// 当前 WKWebView 里的 xiaohongshu.com cookie
-    @MainActor
-    func cookieSnapshot() async -> [HTTPCookie] {
-        let cookies = await Self.allCookies(in: WKWebsiteDataStore.default().httpCookieStore)
-        return cookies.filter { $0.domain.contains("xiaohongshu.com") }
-    }
-
-    /// 把给定 cookie 塞回 WKWebView；已经存在的同名同域 cookie 不覆盖。返回实际恢复的个数。
-    @discardableResult
-    @MainActor
-    func restoreCookies(_ cookies: [HTTPCookie]) async -> Int {
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        let existing = await Self.allCookies(in: store)
-        var known = Set<String>()
-        for cookie in existing { known.insert("\(cookie.domain)|\(cookie.name)") }
-        var restored = 0
-        for cookie in cookies where !known.contains("\(cookie.domain)|\(cookie.name)") {
-            await Self.setCookie(cookie, in: store)
-            restored += 1
-        }
-        cookiesRestored = true
-        return restored
-    }
-
-    @MainActor
-    func restoreCookiesIfNeeded() async {
-        guard !cookiesRestored else { return }
-        let cookies = await cookieProvider?() ?? []
-        _ = await restoreCookies(cookies)
-    }
-
-    /// 把当前 cookie 交给 AppEnvironment 落盘
-    @MainActor
-    func snapshotCookies() async {
-        let mine = await cookieSnapshot()
-        guard !mine.isEmpty else { return }
-        await cookieSink?(mine)
-    }
-
-    /// 清掉 WKWebView 的 cookie / localStorage / IndexedDB（切账号、退出登录都用它）
-    @MainActor
-    func clearWebsiteData() async {
-        let store = WKWebsiteDataStore.default()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
-                continuation.resume()
-            }
-        }
-        cookiesRestored = true
-    }
-
-    /// 退出登录：清站点数据后回到首页
-    @MainActor
-    func logout() async {
-        await clearWebsiteData()
-        load(Self.defaultExploreURL)
-    }
-
-    @MainActor
-    private static func allCookies(in store: WKHTTPCookieStore) async -> [HTTPCookie] {
-        await withCheckedContinuation { (continuation: CheckedContinuation<[HTTPCookie], Never>) in
-            store.getAllCookies { cookies in
-                continuation.resume(returning: cookies)
-            }
-        }
-    }
-
-    @MainActor
-    private static func setCookie(_ cookie: HTTPCookie, in store: WKHTTPCookieStore) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            // setCookie 的 completionHandler 不带参数（没有 error）
-            store.setCookie(cookie) {
-                continuation.resume()
-            }
-        }
-    }
-
-    // MARK: - 在页面上下文执行 JS
-
-    @MainActor
-    func run(_ js: String, arguments: [String: Any] = [:], timeout: TimeInterval = 20) async -> String {
-        await withTaskGroup(of: String.self) { group in
-            group.addTask { [weak self] in
-                guard let self else { return "{\"error\":\"bridge released\"}" }
-                return await self.evaluate(js, arguments: arguments)
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return "{\"error\":\"timeout after \(Int(timeout))s\"}"
-            }
-            let first = await group.next() ?? "{\"error\":\"no result\"}"
-            group.cancelAll()
-            return first
-        }
-    }
-
-    @MainActor
-    func evaluate(_ js: String, arguments: [String: Any] = [:]) async -> String {
-        guard let webView else { return "{\"error\":\"no web view\"}" }
-        do {
-            let value = try await webView.callAsyncJavaScript(js, arguments: arguments, in: nil, contentWorld: .page)
-            if let text = value as? String { return text }
-            return "{\"error\":\"result is not a string\"}"
-        } catch {
-            return "{\"error\":\"\(Self.escape(error.localizedDescription))\"}"
-        }
-    }
-
-    // MARK: - 页面就绪探测
-
-    private static let probeJS = """
-    return JSON.stringify({
-      href: location.href,
-      ready: document.readyState,
-      hasState: !!window.__INITIAL_STATE__
-    });
-    """
-
-    /// 等隐藏 WebView 挂载（启动时桥比视图先跑）
     @MainActor
     func waitUntilMounted(timeout: TimeInterval = 6) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if webView != nil { return true }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while webView == nil, Date.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(80))
         }
-        return webView != nil
+        return webView != nil && !Task.isCancelled
     }
 
     @MainActor
     func waitUntilReady(timeout: TimeInterval = 18) async -> Bool {
-        guard webView != nil else {
-            kernelText = "未挂载"
-            return false
-        }
-        let deadline = Date().addingTimeInterval(timeout)
-        var sawState = false
-        while Date() < deadline, !Task.isCancelled {
-            let raw = await run(Self.probeJS, timeout: 5)
-            guard !Task.isCancelled else { return false }
-            if let data = raw.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let href = obj["href"] as? String {
-                let ready = (obj["ready"] as? String) == "complete"
-                let hasState = (obj["hasState"] as? Bool) ?? false
-                sawState = sawState || hasState
-                kernelText = "\(ready ? "complete" : "loading") · \(hasState ? "state✓" : "state✗")"
-                // 只要文档加载完就算就绪：详情页不一定会带 __INITIAL_STATE__，
-                // 之前强求 state 会让每次进详情都白等 25~30 秒。
-                if href.contains("xiaohongshu.com"), ready {
-                    isLoaded = true
-                    kernelText = sawState ? "就绪" : "就绪（无状态对象）"
-                    return true
-                }
-            } else {
-                kernelText = "探测失败"
-            }
-            try? await Task.sleep(nanoseconds: 350_000_000)
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while let webView, !Task.isCancelled, Date.now < deadline {
+            if loadFailed || isAsleep { return false }
+            if isLoaded, Self.isOfficialPage(webView.url) { return true }
+            try? await Task.sleep(for: .milliseconds(140))
         }
         return false
     }
 
-    /// 加载指定页面并等它就绪；就绪后顺手把 cookie 快照进钥匙串（会话 cookie 会被换新）。
     @MainActor
-    func loadPage(_ urlString: String) async -> Bool {
-        // 已经停在这个地址就别再整页重载：重载一次要几 MB 流量 + 好几秒
-        if urlString == currentURLString, isLoaded, !isAsleep, webView != nil {
-            return true
+    func loadPage(_ urlString: String, forceReload: Bool = false) async -> Bool {
+        guard Self.isOfficialPage(URL(string: urlString)), await waitUntilMounted() else { return false }
+        // 等这一次导航提交，避免刚发起跳转就把上一页的 readyState 当作新页面。
+        if forceReload || requestedURL != urlString || isAsleep || loadFailed ||
+            (isLoaded && webView?.url?.path != URL(string: urlString)?.path) {
+            load(urlString)
         }
-        load(urlString)
-        let ready = await waitUntilReady(timeout: 20)
-        if ready { await snapshotCookies() }
-        return ready
+        guard await waitUntilReady(timeout: 25), requestedURL == urlString else { return false }
+        touch()
+        return true
     }
 
-    // MARK: - 账号与登录态
+    @MainActor
+    func logout() async {
+        webView?.stopLoading()
+        await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
 
-    /// 当前登录账号（供「我」页与启动恢复用）。
-    /// 返回 { href, loggedIn, info, userKeys }；info 是解包后的用户对象。
-    func readAccountRaw() async -> String {
-        _ = await waitUntilReady(timeout: 12)
-        return await perform("""
-        const s = window.__INITIAL_STATE__ || {};
-        const user = s.user || {};
-        function unwrap(v) {
-          if (v && typeof v === 'object' && 'value' in v) { return v.value; }
-          return v;
+    @MainActor
+    func run(_ js: String, arguments: [String: Any] = [:]) async -> String {
+        guard let webView, Self.isOfficialPage(webView.url), !Task.isCancelled else { return "{}" }
+        do {
+            let script = """
+            if (location.origin !== 'https://www.xiaohongshu.com') return '{}';
+            \(js)
+            """
+            let value = try await webView.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page)
+            guard !Task.isCancelled, self.webView === webView else { return "{}" }
+            return value as? String ?? "{}"
+        } catch {
+            return "{}"
         }
-        const info = unwrap(user.userInfo) || unwrap(user.user) || unwrap(user.me) || unwrap(user.profile) || {};
-        const flag = unwrap(user.loggedIn) ?? unwrap(user.isLogin) ?? unwrap(user.loginStatus);
-        const loggedIn = !!(info && (info.nickname || info.nickName || info.userId || info.id)) || !!flag;
-        return JSON.stringify({
-          href: location.href,
-          loggedIn: loggedIn,
-          info: (info && typeof info === 'object') ? info : {},
-          userKeys: Object.keys(user).slice(0, 30)
-        });
-        """)
     }
 
     /// 打开自己的主页读更全的账号字段（关注 / 粉丝 / 获赞与收藏 / 简介）。
@@ -342,7 +158,17 @@ final class XHSWebBridge: NSObject {
 
     /// 首页 feed 卡片数组（原始 JSON）
     func readFeedCards(timeoutMs: Int = 15000) async -> String {
-        await perform(cardsJS(path: "feed", timeoutMs: timeoutMs))
+        await perform("""
+        const deadline = Date.now() + \(timeoutMs);
+        const unwrap = raw => raw?.value ?? raw?._value ?? raw;
+        do {
+          const feed = unwrap(window.__INITIAL_STATE__?.feed);
+          const cards = unwrap(feed?.feeds);
+          if (Array.isArray(cards) && cards.length) return JSON.stringify(cards);
+          await new Promise(resolve => setTimeout(resolve, 250));
+        } while (Date.now() < deadline);
+        return '[]';
+        """)
     }
 
     /// 搜索结果卡片数组（原始 JSON）
@@ -353,7 +179,7 @@ final class XHSWebBridge: NSObject {
     /// DOM 兜底：官方状态对象没有更新时，直接读页面已经渲染的卡片。
     /// 官方组件结构：section.note-item[data-note-id]，a.title、.cover img、
     /// .author-wrapper .name、.author-wrapper img.author-avatar、.like-wrapper .count。
-    func readDOMCards(timeoutMs: Int = 15000, scrollPasses: Int = 0, takeLast: Int = 0) async -> String {
+    func readDOMCards(timeoutMs: Int = 15000, scrollPasses: Int = 0) async -> String {
         await perform("""
         function parseCount(text) {
           const raw = String(text || '').trim().replace(/,/g, '');
@@ -371,12 +197,14 @@ final class XHSWebBridge: NSObject {
           return Math.round(n);
         }
         function readCards() {
-          const nodes = Array.from(document.querySelectorAll('section.note-item[data-note-id]'));
+          const nodes = Array.from(document.querySelectorAll('section.note-item, .feeds-container .note-item'));
           return nodes.map(function (sec) {
-            const id = sec.getAttribute('data-note-id') || '';
+            const permalink = sec.querySelector('a[href*="/explore/"], a[href*="/search_result/"]');
+            const key = permalink ? permalink.pathname.split('/').filter(Boolean).pop() : '';
+            const id = sec.getAttribute('data-note-id') || key || '';
             const titleEl = sec.querySelector('a.title') || sec.querySelector('.title');
             const title = titleEl ? (titleEl.innerText || '').trim() : '';
-            const link = sec.querySelector('a.title[href]') || sec.querySelector('a[href*="/explore/"]');
+            const link = permalink || sec.querySelector('a.title[href]');
             const href = link ? link.href : '';
             let token = '';
             try { token = new URL(href, location.origin).searchParams.get('xsec_token') || ''; } catch (e) {}
@@ -440,36 +268,34 @@ final class XHSWebBridge: NSObject {
           }).filter(function (item) { return !!item.id; });
         }
         const deadline = Date.now() + \(timeoutMs);
-        let cards = readCards();
-        const passes = \(scrollPasses);
-        if (passes > 0) {
-          // 滚到底触发官方无限流，拿到比首屏更新的一批。
-          // 必须校验「卡片数量真的变多了」：视口太小或页面没接管滚动时，
-          // 单纯 scrollTo 不会触发加载，之前就是这样刷不出新帖。
-          let lastCount = cards.length;
-          for (let i = 0; i < passes; i++) {
-            window.scrollTo(0, document.body.scrollHeight);
-            await new Promise(function (r) { setTimeout(r, 900); });
-            let next = readCards();
-            if (next.length <= lastCount) {
-              window.scrollBy(0, 700);
-              await new Promise(function (r) { setTimeout(r, 800); });
-              next = readCards();
-            }
-            if (next.length > lastCount) { cards = next; lastCount = next.length; }
-          }
-          window.scrollTo(0, 0);
-        } else {
-          let scrolls = 0;
-          while (!cards.length && Date.now() < deadline) {
-            if (scrolls < 3) { window.scrollBy(0, 700); scrolls += 1; }
-            await new Promise(function (r) { setTimeout(r, 500); });
-            cards = readCards();
-          }
+        const cards = new Map();
+        function collect() {
+          for (const item of readCards()) cards.set(item.id, item);
         }
-        const limit = \(takeLast);
-        if (limit > 0 && cards.length > limit) { cards = cards.slice(cards.length - limit); }
-        return JSON.stringify(cards);
+        function scrollArea() {
+          let el = document.querySelector('section.note-item, .feeds-container .note-item')?.parentElement;
+          while (el) {
+            if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+            el = el.parentElement;
+          }
+          return document.scrollingElement || document.documentElement;
+        }
+        collect();
+        while (!cards.size && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          collect();
+        }
+        for (let pass = 0; cards.size && pass < \(scrollPasses); pass++) {
+          const area = scrollArea();
+          const before = cards.size;
+          area.scrollTop = area.scrollHeight;
+          // 虚拟列表会复用节点，按笔记 ID 判断有没有新内容，保留滚动位置供下次翻页。
+          do {
+            await new Promise(resolve => setTimeout(resolve, 350));
+            collect();
+          } while (cards.size === before && Date.now() < deadline);
+        }
+        return JSON.stringify(Array.from(cards.values()));
         """)
     }
 
@@ -504,7 +330,7 @@ final class XHSWebBridge: NSObject {
         function findCards(node, depth) {
           if (!node || depth > 5) { return null; }
           if (Array.isArray(node)) {
-            if (node.length && node[0] && (node[0].noteCard || node[0].displayTitle || node[0].noteId)) { return node; }
+            if (node.length && node[0] && (node[0].noteCard || node[0].note_card || node[0].displayTitle || node[0].noteId)) { return node; }
             for (const item of node) {
               const hit = findCards(item, depth + 1);
               if (hit) { return hit; }
@@ -524,7 +350,7 @@ final class XHSWebBridge: NSObject {
         while (Date.now() < deadline) {
           const s = window.__INITIAL_STATE__ || {};
           feeds = (s.\(path) && s.\(path).feeds) || [];
-          if (!feeds.length) { feeds = findCards(s, 0) || []; }
+          if (!feeds.length) { feeds = findCards(s.\(path), 0) || []; }
           if (feeds.length) { break; }
           await new Promise(function (r) { setTimeout(r, 500); });
         }
@@ -600,24 +426,55 @@ final class XHSWebBridge: NSObject {
         webView.load(URLRequest(url: URL(string: "about:blank")!))
     }
 
-    private static func escape(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-    }
 }
 
 extension XHSWebBridge: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        if action.targetFrame?.isMainFrame == false || url?.absoluteString == "about:blank" {
+            decisionHandler(.allow)
+        } else if !Self.isOfficialPage(url) {
+            decisionHandler(.cancel)
+        } else if action.targetFrame == nil {
+            decisionHandler(.cancel)
+            if let url { load(url.absoluteString) }
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        self.navigation = navigation
+        isLoaded = false
+        loadFailed = false
+        kernelText = "加载中…"
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let name = webView.url?.host { host = name }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isLoaded = true
-        kernelText = "已加载"
+        guard self.navigation === navigation, !isAsleep else { return }
+        isLoaded = Self.isOfficialPage(webView.url)
+        kernelText = isLoaded ? "已加载" : "等待官网"
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        kernelText = "加载失败：\(error.localizedDescription)"
+        guard self.navigation === navigation, (error as? URLError)?.code != .cancelled else { return }
+        loadFailed = true
+        isLoaded = false
+        kernelText = error.localizedDescription
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        kernelText = "加载失败：\(error.localizedDescription)"
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        isLoaded = false
+        loadFailed = true
+        kernelText = "网页已关闭，请重新加载"
     }
 }

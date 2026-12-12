@@ -107,7 +107,7 @@ extension XHSAccount {
         isFollowed = followedFlag()
         let flag = (obj["loggedIn"] as? Bool) ?? false
         let guest = (obj["guest"] as? Bool) ?? false
-        isLoggedIn = !guest && (flag || !nickname.isEmpty)
+        isLoggedIn = flag && !guest && !userId.isEmpty
         updatedAt = Date()
     }
 

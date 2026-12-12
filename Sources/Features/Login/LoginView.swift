@@ -1,333 +1,130 @@
 import SwiftUI
-import UIKit
+import WebKit
 
 struct LoginView: View {
     enum Mode: Hashable, Identifiable {
-        case signIn
-        case reauthenticate
-
+        case signIn, reauthenticate
         var id: Self { self }
     }
 
     let mode: Mode
-
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
-    @State private var model = LoginViewModel()
-    @State private var nativeLogin = XHSNativeLogin()
-    @State private var loginTask: Task<Void, Never>?
-    @State private var finishingOfficialLogin = false
-    @State private var openingOfficialPanel = false
-    @State private var officialPageRevision = 0
-    @State private var reauthenticationPrepared = false
-
-    private var bridge: XHSWebBridge { environment.webBridge }
-    private var usesFixtures: Bool { environment.kernel.kind == .fixture }
+    @State private var bridge: XHSWebBridge?
+    @State private var mobile = false
+    @State private var revision = 0
+    @State private var waiting = true
+    @State private var message: String?
+    @State private var temporary = false
 
     init(mode: Mode = .signIn) {
         self.mode = mode
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            if mode == .reauthenticate, !reauthenticationPrepared {
-                Spacer()
-                ProgressView("正在准备重新登录…")
-                Spacer()
-            } else if model.officialPanel == .scan {
-                if usesFixtures {
-                    fixturePanel
-                } else {
-                    NativeQRLoginView()
-                }
-            } else if model.officialPanel == .phone {
-                officialPhonePanel
-            } else {
-                phoneForm
-            }
-        }
-        .background(Color(.systemBackground))
-        .onChange(of: model.officialPanel) { _, panel in
-            bridge.userFacingActive = panel == .phone && !usesFixtures
-            openingOfficialPanel = panel == .phone && !usesFixtures
-        }
-        .onDisappear {
-            bridge.userFacingActive = false
-            loginTask?.cancel()
-            model.cancelCountdown()
-        }
-        .task {
-            if mode == .reauthenticate, !reauthenticationPrepared {
-                if !usesFixtures { await environment.beginReauthentication() }
-                guard !Task.isCancelled else { return }
-                reauthenticationPrepared = true
-            } else if mode == .signIn, environment.account?.isLoggedIn == true {
-                dismiss()
-            }
-        }
-    }
-
-    private var topBar: some View {
-        HStack {
-            if model.officialPanel == nil {
-                Button {
-                    model.showOfficialPanel(.scan)
-                } label: {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Theme.Color.primaryText)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换到扫码登录")
-                .disabled(model.isBusy || (mode == .reauthenticate && !reauthenticationPrepared))
-            } else {
-                Button {
-                    model.returnToPhoneForm()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Theme.Color.primaryText)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回手机号表单")
-                .disabled(finishingOfficialLogin)
-            }
-
-            Spacer()
-            Text(model.officialPanel == .scan ? "扫码登录" : "手机号登录")
-                .font(Theme.Typography.scaled(17, weight: .medium, relativeTo: .body))
-            Spacer()
-            Button("关闭") { dismiss() }
-                .font(Theme.Typography.meta)
-                .foregroundStyle(Theme.Color.secondaryText)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-    }
-
-    private var phoneForm: some View {
-        ScrollView {
+        NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Text("+86")
-                        .font(Theme.Typography.scaled(17, relativeTo: .body))
-                    TextField("请输入手机号", text: $model.phone)
-                        .accessibilityIdentifier("login-phone-field")
-                        .keyboardType(.numberPad)
-                        .textContentType(.telephoneNumber)
-                        .disabled(model.isBusy)
-                        .font(Theme.Typography.scaled(17, relativeTo: .body))
-                }
-                .padding(.vertical, 16)
-                Divider()
-
-                HStack(spacing: 8) {
-                    TextField("请输入验证码", text: $model.code)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .disabled(model.isBusy)
-                        .font(Theme.Typography.scaled(17, relativeTo: .body))
-                    Button {
-                        sendCode()
-                    } label: {
-                        Text(model.isSending ? "发送中…" : (model.countdown > 0 ? "\(model.countdown)s 后重发" : "获取验证码"))
-                            .font(Theme.Typography.meta)
-                            .foregroundStyle(model.canSendCode ? Theme.Color.accent : Theme.Color.secondaryText)
+                    Image(systemName: "lock.fill")
+                    Text(bridge?.host ?? "www.xiaohongshu.com")
+                    Spacer()
+                    if waiting { ProgressView().controlSize(.small) }
+                    Button(mobile ? "桌面版" : "手机版") {
+                        mobile.toggle()
+                        reload()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!model.canSendCode || usesFixtures)
                 }
-                .padding(.vertical, 16)
-                Divider()
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 14)
-
-            if !model.statusText.isEmpty {
-                Text(model.statusText)
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-                    .padding(.top, 10)
-            }
-            if let error = model.errorText {
-                loginError(error)
-            }
-
-            Button {
-                submit()
-            } label: {
-                HStack(spacing: 6) {
-                    if model.isLoggingIn {
-                        ProgressView().controlSize(.small).tint(.white)
+                .font(Theme.Typography.meta)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                if let message {
+                    HStack {
+                        Text(message)
+                        Spacer()
+                        Button("重试") { reload() }
                     }
-                    Text(model.isLoggingIn ? "登录中…" : "登录")
-                        .font(Theme.Typography.scaled(16, weight: .semibold, relativeTo: .body))
-                        .foregroundStyle(.white)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .background(model.canLogin ? Theme.Color.accent : Color(.systemGray4), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!model.canLogin || usesFixtures)
-            .padding(.horizontal, 28)
-            .padding(.top, 22)
-
-            Button {
-                model.showOfficialPanel(.phone)
-            } label: {
-                Text("官方验证登录")
                     .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 16)
-            .disabled(model.isBusy)
-
-            Text("登录即表示同意《用户协议》和《隐私政策》")
-                .font(Theme.Typography.meta)
-                .foregroundStyle(Theme.Color.tertiaryText)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var fixturePanel: some View {
-        VStack {
-            Spacer()
-            Text("当前为样例模式")
-                .font(Theme.Typography.meta)
-                .foregroundStyle(Theme.Color.secondaryText)
-            Spacer()
-        }
-    }
-
-    private var officialPhonePanel: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("官方验证面板")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-                Spacer()
-                Button("重载") {
-                    openingOfficialPanel = true
-                    officialPageRevision += 1
+                    .padding(.horizontal)
+                    .padding(.bottom, 10)
                 }
-                .disabled(openingOfficialPanel || finishingOfficialLogin || usesFixtures)
-                Button(finishingOfficialLogin ? "确认中…" : "完成") { finishOfficialLogin() }
-                    .disabled(openingOfficialPanel || finishingOfficialLogin || usesFixtures)
-            }
-            .font(Theme.Typography.meta)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            if let error = model.errorText {
-                loginError(error)
-            }
-
-            if usesFixtures {
-                fixturePanel
-            } else {
-                Text("在下方完成官方验证，再点「完成」。")
-                    .font(Theme.Typography.meta)
-                    .foregroundStyle(Theme.Color.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                if openingOfficialPanel {
-                    ProgressView("正在打开官方登录…")
-                        .font(Theme.Typography.meta)
-                        .padding(.vertical, 6)
+                Divider()
+                if let bridge {
+                    WebViewHost(bridge: bridge, mobile: mobile, initialURL: XHSWebBridge.defaultExploreURL)
+                        .accessibilityIdentifier("official-login-page")
+                        .id(revision)
+                        .task(id: revision) { await watchLogin(bridge) }
+                } else {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
                 }
-                WebViewHost(bridge: bridge, customUserAgent: WebViewHost.mobileUserAgent) {
-                    await prepareOfficialPhonePanel()
+            }
+            .navigationTitle("小红书官方登录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
                 }
-                .id(officialPageRevision)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ToolbarItem(placement: .primaryAction) {
+                    Button("重新加载", systemImage: "arrow.clockwise") { reload() }
+                }
             }
         }
-    }
-
-    private func loginError(_ message: String) -> some View {
-        Text(message)
-            .font(Theme.Typography.meta)
-            .foregroundStyle(.red)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 8)
-    }
-
-    private func prepareOfficialPhonePanel() async {
-        openingOfficialPanel = true
-        model.errorText = nil
-        defer {
-            if !Task.isCancelled { openingOfficialPanel = false }
+        .presentationDetents([.large])
+        .task {
+            guard bridge == nil else { return }
+            let reuse = mode == .reauthenticate && environment.currentAccountId != nil
+            let store = reuse ? environment.feedBridge.dataStore : WKWebsiteDataStore(forIdentifier: UUID())
+            temporary = !reuse
+            let browser = XHSWebBridge(dataStore: store)
+            browser.userFacingActive = true
+            bridge = browser
         }
-
-        let opened = await bridge.openLoginModal()
-        guard !Task.isCancelled, model.officialPanel == .phone else { return }
-        if !opened {
-            model.errorText = "请在下方官方页面点「登录」。页面加载失败时可点「重载」。"
+        .onDisappear {
+            if temporary, let bridge { AppEnvironment.discardStore(bridge.dataStore) }
         }
     }
 
-    private func finishOfficialLogin() {
-        guard !finishingOfficialLogin, !openingOfficialPanel, !usesFixtures else { return }
-        finishingOfficialLogin = true
-        model.errorText = nil
-        loginTask = Task {
-            defer { finishingOfficialLogin = false }
-            let didLogin = await environment.completeLogin()
-            guard !Task.isCancelled else { return }
-            if didLogin {
-                Haptics.success()
-                dismiss()
-            } else {
-                model.errorText = "还没确认登录。请完成下方官方验证后再点「完成」。"
+    private func reload() {
+        message = nil
+        waiting = true
+        revision += 1
+    }
+
+    @MainActor
+    private func watchLogin(_ browser: XHSWebBridge) async {
+        guard await browser.waitUntilMounted() else { return }
+        let ready = await browser.waitUntilReady(timeout: 25)
+        guard !Task.isCancelled else { return }
+        waiting = false
+        if !ready { message = "官网加载较慢，可重试或切换页面版本。" }
+
+        var attempts = 0
+        while !Task.isCancelled {
+            if browser.loadFailed {
+                message = browser.kernelText
+                return
             }
-        }
-    }
-
-    private func sendCode() {
-        guard !usesFixtures, let phone = model.beginSending() else { return }
-        loginTask = Task {
-            defer { model.endSending() }
-            // 重发或换号时只复用本机身份，验证码校验和登录沿用本次发码拿到的会话。
-            nativeLogin = XHSNativeLogin()
-            do {
-                _ = try await nativeLogin.sendCode(phone: phone, zone: model.zone)
-                guard !Task.isCancelled else { return }
-                model.sentCode(to: phone)
-                Haptics.success()
-            } catch {
-                guard !Task.isCancelled else { return }
-                model.reportPhoneError(error, sendingCode: true, step: nativeLogin.lastStep)
-                Haptics.warning()
-            }
-        }
-    }
-
-    private func submit() {
-        guard !usesFixtures, let request = model.beginLogin() else { return }
-        loginTask = Task {
-            defer { model.endLogin() }
-            do {
-                let result = try await nativeLogin.login(phone: request.phone, code: request.code, zone: model.zone)
-                guard !Task.isCancelled else { return }
-                guard environment.completeNativeLogin(result) else {
-                    model.errorText = "未能保存账号会话，请稍后重试。"
+            if browser.isLoaded {
+                message = nil
+                if let viewer = await browser.accountOnPage() {
+                    guard !Task.isCancelled else { return }
+                    if environment.completeWebsiteLogin(viewer, store: browser.dataStore) {
+                        temporary = false
+                        Haptics.success()
+                        dismiss()
+                    } else {
+                        message = "无法保存当前登录状态。"
+                    }
                     return
                 }
-                Haptics.success()
-                dismiss()
-            } catch {
-                guard !Task.isCancelled else { return }
-                model.reportPhoneError(error, sendingCode: false, step: nativeLogin.lastStep)
-                Haptics.warning()
+                if attempts < 5 {
+                    attempts += 1
+                    if await browser.openLoginModal() { attempts = 5 }
+                }
             }
+            do { try await Task.sleep(for: .seconds(1)) }
+            catch { return }
         }
     }
-
 }
